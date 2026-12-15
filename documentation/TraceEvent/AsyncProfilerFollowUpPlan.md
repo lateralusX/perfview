@@ -102,7 +102,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | R5 | Clarify manifest schema-version comment | runtime | XS | - | - | In PR: dotnet/runtime#139348 |
 | U1 | TraceLog borrowed user stack (U+K+U) | perfview TraceLog | M | - | - | Open |
 | U2 | Post-unload placeholder module shadows CoreLib | perfview TraceLog | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | Open |
+| U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | D1 | Detect missing session start | perfview | S | - | - | Open |
 | D2 | Diagnostic counter quality | perfview | S | - | - | Open |
 | F1 | Completion-relay classification | perfview | M | - | - | Open |
@@ -267,6 +267,10 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
   module live at segment time. Prefer the identity fix (smaller).
 - **Tests.** Two module records with the same path and the same token: physical and captured frames match.
 - **Validation.** `check_stacks.py` on a fresh EventPipe V1 run: no WRONG samples in the final second.
+- **Status.** Fixed by U2. The duplicate module file was the U2 placeholder: the method rundown after the unload created a nameless
+  module file, and the module rundown then named it. With U2, the rundown reuses the original module, so the module file index matches
+  and `NormalizeMethod` is unchanged. No identity change (keying by path would add path comparisons and could merge modules that share a path).
+  Test: `LoadedModuleTests.RundownAfterModuleUnload_BindsMethodToOriginalModuleFile` (fails without U2). Capture validation pending (final validation).
 
 ### D1 - Detect a missing session start
 - **Problem.** If async events arrive without metadata/reset (wrapped ETW circular buffer, attach mid-session), the

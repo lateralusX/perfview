@@ -119,7 +119,7 @@ namespace TraceEventTests
         [Fact]
         public void RundownOnlyTrace_MethodBeforeModuleRundown_BindsToSingleNamedModule()
         {
-            SyntheticEtwSource.ConvertAndVerify(() => new ModuleEventSource(managedFirst: true, includeNative: false, rundownOnly: true), log =>
+            SyntheticEtwSource.ConvertAndVerify(() => new ModuleEventSource(managedFirst: true, includeNative: false, ModuleSequence.Rundown), log =>
             {
                 var modules = log.Processes.Single(p => p.ProcessID == ProcessId).LoadedModules;
                 var managed = Assert.IsType<TraceManagedModule>(Assert.Single(modules.Where(m => m is TraceManagedModule)));
@@ -127,6 +127,20 @@ namespace TraceEventTests
 
                 TraceCodeAddress address = Assert.Single(log.CodeAddresses.Where(a => a.Address == JitIp));
                 Assert.Equal(managed.ModuleFile.ModuleFileIndex, address.ModuleFile.ModuleFileIndex);
+                Assert.Contains("Scenario.Type.Method", address.FullMethodName);
+            });
+        }
+
+        [Fact]
+        public void RundownAfterModuleUnload_BindsMethodToOriginalModuleFile()
+        {
+            SyntheticEtwSource.ConvertAndVerify(() => new ModuleEventSource(managedFirst: true, includeNative: false, ModuleSequence.LoaderThenRundown), log =>
+            {
+                // The process exits inside the trace: the end rundown reports the method, then the module, after the
+                // module unloaded. Both must reuse the original module file, not a second file with the same path.
+                TraceModuleFile moduleFile = Assert.Single(log.ModuleFiles.Where(f => string.Equals(f.FilePath, ModulePath, StringComparison.OrdinalIgnoreCase)));
+                TraceCodeAddress address = Assert.Single(log.CodeAddresses.Where(a => a.Address == JitIp));
+                Assert.Equal(moduleFile.ModuleFileIndex, address.ModuleFile.ModuleFileIndex);
                 Assert.Contains("Scenario.Type.Method", address.FullMethodName);
             });
         }
@@ -145,19 +159,20 @@ namespace TraceEventTests
 
         private unsafe sealed class ModuleEventSource : SyntheticEtwSource
         {
-            public ModuleEventSource(bool managedFirst, bool includeNative, bool rundownOnly = false) : base(StartQpc, ProcessId)
+            public ModuleEventSource(bool managedFirst, bool includeNative, ModuleSequence sequence = ModuleSequence.Loader) : base(StartQpc, ProcessId)
             {
                 m_moduleId = managedFirst ? ImageBase - 0x10000 : ImageBase + 0x10000;
                 m_includeNative = includeNative;
-                m_rundownOnly = rundownOnly;
+                m_sequence = sequence;
             }
 
             public override bool Process()
             {
-                if (m_rundownOnly)
+                if (m_sequence != ModuleSequence.Loader)
                 {
-                    // Late attach: no loader events. A sampled JIT frame is bound by the end rundown, where the
-                    // method record precedes the record of its module.
+                    // A sampled JIT frame is bound by the end rundown, where the method record precedes the
+                    // record of its module. With loader events, the module unloads before that rundown.
+                    if (m_sequence == ModuleSequence.LoaderThenRundown) { Managed(StartQpc + 5, 152, 33); }
                     Emit(KernelTraceEventParser.PerfInfoTaskGuid, 0, 46, StartQpc + 10, classic: true, write: w =>
                     {
                         w.Write(JitIp);
@@ -171,6 +186,7 @@ namespace TraceEventTests
                         w.Write(ThreadId);
                         w.Write(JitIp);
                     });
+                    if (m_sequence == ModuleSequence.LoaderThenRundown) { Managed(StartQpc + 60, 153, 34); }
                     MethodRundown(StartQpc + 80);
                     Managed(StartQpc + 90, 154, 36, ClrRundownTraceEventParser.ProviderGuid);
                     return true;
@@ -248,7 +264,14 @@ namespace TraceEventTests
 
             private readonly ulong m_moduleId;
             private readonly bool m_includeNative;
-            private readonly bool m_rundownOnly;
+            private readonly ModuleSequence m_sequence;
+        }
+
+        private enum ModuleSequence
+        {
+            Loader,
+            Rundown,
+            LoaderThenRundown,
         }
 
         private const int ProcessId = 1234;
