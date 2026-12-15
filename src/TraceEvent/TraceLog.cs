@@ -2272,6 +2272,21 @@ namespace Microsoft.Diagnostics.Tracing.Etlx
                     builder.ParseErrorCount, MaxAsyncProfilerErrorDetails), null);
             }
 
+            if (builder.UnarmedEventsIgnored != 0)
+            {
+                foreach (TraceProcess process in Processes)
+                {
+                    long ignored = builder.GetUnarmedEventsIgnored(process.ProcessIndex);
+                    if (ignored != 0 && !builder.SessionStartSeenForProcess(process.ProcessIndex))
+                    {
+                        DebugWarn(false, string.Format(
+                            "AsyncProfiler PID {0}: {1} events ignored; no session start (metadata + thread reset) was seen. " +
+                            "The trace may have started mid-session or the ETW circular buffer wrapped.",
+                            process.ProcessID, ignored), null);
+                    }
+                }
+            }
+
             asyncProfilerCallStacks = builder.Index.IsEmpty ? null : builder.Index;
         }
         /// <summary>

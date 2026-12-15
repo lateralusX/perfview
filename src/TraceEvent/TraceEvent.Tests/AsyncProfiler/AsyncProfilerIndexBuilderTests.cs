@@ -336,6 +336,9 @@ namespace TraceEventTests
             Assert.Empty(computer.GetCallStacks(Key(ThreadA), Start + 15));
             Assert.Equal(0, computer.DistinctFramesCount);
             Assert.Equal(0, computer.ParseErrorCount);
+            Assert.Equal(2, computer.UnarmedEventsIgnored);
+            Assert.Equal(2, computer.GetUnarmedEventsIgnored((ProcessIndex)0));
+            Assert.False(computer.SessionStartSeenForProcess((ProcessIndex)0));
         }
 
         [Fact]
@@ -354,6 +357,9 @@ namespace TraceEventTests
             Assert.Equal(0xBEEFUL, Assert.Single(computer.GetCallStacks(Key(ThreadA), Start + 45)).Frames.InstructionPointerAt(0));
             Assert.Equal(1, computer.DistinctFramesCount);
             Assert.Equal(0, computer.ParseErrorCount);
+            // The early reset, resume and suspend are counted, but the later reset marks the session start as seen.
+            Assert.Equal(3, computer.UnarmedEventsIgnored);
+            Assert.True(computer.SessionStartSeenForProcess((ProcessIndex)0));
         }
 
         [Fact]
@@ -407,6 +413,8 @@ namespace TraceEventTests
             Assert.Equal(0x100UL, cs.Frames.InstructionPointerAt(0));
             Assert.Equal(0x200UL, cs.Frames.InstructionPointerAt(1));
             Assert.Equal(AsyncCallstackKind.StateMachineAsync, cs.Frames.Kind);
+            Assert.Equal(0, computer.UnarmedEventsIgnored);
+            Assert.True(computer.SessionStartSeenForProcess((ProcessIndex)0));
         }
 
         [Fact]

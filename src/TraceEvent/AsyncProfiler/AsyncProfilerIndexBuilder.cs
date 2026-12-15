@@ -72,6 +72,12 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         public long ParseErrorCount { get; private set; }
 
         /// <summary>
+        /// The number of thread-scoped sub-events ignored, across all processes, because their thread was not armed
+        /// by a valid reset. This includes resets before the first metadata and events after a decode error.
+        /// </summary>
+        public long UnarmedEventsIgnored { get; private set; }
+
+        /// <summary>
         /// Decodes an async-profiler buffer for the default process instance (index 0). For multiple processes,
         /// use <see cref="Process(byte[], ProcessIndex)"/> to keep their manifests and open call stacks separate.
         /// </summary>
@@ -148,6 +154,18 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         public byte GetWrapperCount(ProcessIndex processIndex) =>
             _processStates.TryGetValue(processIndex, out ProcessBuildState processState) ? processState.WrapperCount : (byte)0;
 
+        /// <summary>The number of sub-events from <paramref name="processIndex"/> ignored because their thread was not armed.</summary>
+        public long GetUnarmedEventsIgnored(ProcessIndex processIndex) =>
+            _processStates.TryGetValue(processIndex, out ProcessBuildState processState) ? processState.UnarmedEventsIgnored : 0;
+
+        /// <summary>
+        /// True when a valid reset armed at least one thread of <paramref name="processIndex"/>. False with ignored events
+        /// means the session start (metadata followed by thread resets) is missing, for example after a mid-session
+        /// attach or a wrapped ETW circular buffer.
+        /// </summary>
+        public bool SessionStartSeenForProcess(ProcessIndex processIndex) =>
+            _processStates.TryGetValue(processIndex, out ProcessBuildState processState) && processState.SessionStartSeen;
+
         /// <summary>Converts QPC to UTC for process instance 0, or returns null if the clock is unknown.</summary>
         public DateTime? QpcToDateTime(long timestampQpc)
         {
@@ -187,7 +205,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             ThreadContextKey key = ThreadContextKeyOf(e.Header);
             CallStacks state = GetOrCreate(key);
-            if (state.Armed)
+            if (IsArmed(state))
             {
                 state.RecordDispatcherCreation(
                     _index, key.Thread, e.DispatcherId, e.ParentDispatcherId, e.TimestampQpc);
@@ -226,7 +244,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             ThreadContextKey key = ThreadContextKeyOf(e.Header);
             CallStacks state = GetOrCreate(key);
-            if (!state.Armed)
+            if (!IsArmed(state))
             {
                 return;
             }
@@ -296,7 +314,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         void ISubEventSink.OnMethodComplete(in AsyncMethodEvent e)
         {
             CallStacks state = GetOrCreate(ThreadContextKeyOf(e.Header));
-            if (!state.Armed)
+            if (!IsArmed(state))
             {
                 return;
             }
@@ -314,7 +332,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         void ISubEventSink.OnException(in AsyncUnwindEvent e)
         {
             CallStacks state = GetOrCreate(ThreadContextKeyOf(e.Header));
-            if (!state.Armed)
+            if (!IsArmed(state))
             {
                 return;
             }
@@ -336,6 +354,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             ProcessBuildState processState = CurrentProcessState;
             if (e.TimestampQpc < processState.FirstMetadataQpc)
             {
+                CountUnarmedEventIgnored();
                 return;
             }
 
@@ -348,6 +367,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             }
 
             state.Armed = true;
+            processState.SessionStartSeen = true;
             state.ResetQpc = e.TimestampQpc;
             if (e.TimestampQpc >= state.ReplacedQpc)
             {
@@ -361,7 +381,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         void ISubEventSink.OnResetContinuationWrapperIndex(in AsyncNeutralEvent e)
         {
             CallStacks state = GetOrCreate(ThreadContextKeyOf(e.Header));
-            if (state.Armed)
+            if (IsArmed(state))
             {
                 state.Top?.WrapperResets.Add(e.TimestampQpc);
             }
@@ -520,13 +540,31 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         private void CloseTop(ThreadContextKey key, AsyncCallstackKind kind, long timestampQpc)
         {
             CallStacks state = GetOrCreate(key);
-            if (!state.Armed || state.Top == null || state.Top.Kind != kind)
+            if (!IsArmed(state) || state.Top == null || state.Top.Kind != kind)
             {
                 return;
             }
 
             CallStackBuilder builder = state.Pop();
             Commit(key.Thread, builder, timestampQpc);
+        }
+
+        /// <summary>Returns whether the thread accepts events, counting the event as ignored when it does not.</summary>
+        private bool IsArmed(CallStacks state)
+        {
+            if (state.Armed)
+            {
+                return true;
+            }
+
+            CountUnarmedEventIgnored();
+            return false;
+        }
+
+        private void CountUnarmedEventIgnored()
+        {
+            UnarmedEventsIgnored++;
+            CurrentProcessState.UnarmedEventsIgnored++;
         }
 
         /// <summary>
@@ -717,6 +755,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             public ulong QpcSync;
             public ulong UtcSync;
             public byte WrapperCount;
+            public long UnarmedEventsIgnored;
+            public bool SessionStartSeen;
         }
 
         /// <summary>Assembles a call stack's frames and completion history until its interval is recorded.</summary>

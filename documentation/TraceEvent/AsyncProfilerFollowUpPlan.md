@@ -103,7 +103,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | U1 | TraceLog borrowed user stack (U+K+U) | perfview TraceLog | M | - | - | Open |
 | U2 | Post-unload placeholder module shadows CoreLib | perfview TraceLog | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| D1 | Detect missing session start | perfview | S | - | - | Open |
+| D1 | Detect missing session start | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | D2 | Diagnostic counter quality | perfview | S | - | - | Open |
 | F1 | Completion-relay classification | perfview | M | - | - | Open |
 | F2 | V1 completion proof without CompleteMethod | perfview | M | - | - | Open |
@@ -279,6 +279,11 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
   count in `AsyncProfilerCallStackDiagnostics`, and emit one warning when async data exists but no metadata/reset was seen.
   Do not change the gating behavior.
 - **Tests.** A buffer with no metadata gives a dropped count > 0 and the warning flag. A normal stream gives a count of 0.
+- **Status.** `AsyncProfilerIndexBuilder` counts thread-scoped sub-events ignored while the thread is not armed (resets before the first
+  metadata, events before a reset, events after a decode error disarmed the thread), per process, and records whether any reset armed a thread.
+  `TraceLog` writes one conversion-log warning per process that ignored events but never armed a thread. Deviation: nothing goes into
+  `AsyncProfilerCallStackDiagnostics`, because that is created at stitch time and the index is null when no thread was armed. Nothing is persisted.
+  Tests: `AsyncProfilerIndexBuilderTests.EventsBeforeReset_AreIgnored`, `EventsBeforeMetadata_AreIgnored`, `ResumeSuspend_ProducesInterval`.
 
 ### D2 - Diagnostic counter quality
 - **Problem.** `BoundariesNotFound` and `AdjacencyMismatches` mix real misses with expected cases. Expected cases:
