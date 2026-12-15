@@ -397,8 +397,11 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return true;
             }
 
+            // A dispatch pair leaf-ward of the first wrapper may belong to a completed context. When the
+            // wrapper still matches the inner call stack, use normal wrapper matching and keep that pair physical.
             if (context.Segments.Count > 1 &&
-                FindFirstV2DispatchPair(sync, wrapperPosition, context.Classify) >= 0)
+                FindFirstV2DispatchPair(sync, wrapperPosition, context.Classify) >= 0 &&
+                FindEnclosingV2CurrentSyncFrame(in context, context.Segments[0], 0) < 0)
             {
                 if (StitchV2DispatchWithoutWrapper(in context, wrapperPosition, true, out syncPosition))
                 {

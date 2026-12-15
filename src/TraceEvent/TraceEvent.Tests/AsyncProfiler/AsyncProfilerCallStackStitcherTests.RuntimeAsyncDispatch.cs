@@ -663,6 +663,44 @@ namespace TraceEventTests
         }
 
         [Fact]
+        public void V2_CompletedDispatchPairAboveLiveInnerWrapper_StitchesBothCallStacks()
+        {
+            // A completed third context leaves its dispatch pair above the running inner body and its wrapper.
+            // The live wrappers still identify both active call stacks; the completed pair stays physical work.
+            var s = new Scenario();
+            AsyncProfilerCallStack inner = s.Segment(AsyncCallstackKind.RuntimeAsync,
+                new[] { 400, 401 }, new[] { 70, 71 }, depth: 1);
+            AsyncProfilerCallStack outer = s.Segment(AsyncCallstackKind.RuntimeAsync,
+                new[] { 500, 501 }, new[] { 80, 81 });
+            var sync = new[]
+            {
+                s.Boundary(10, s_dispatchContinuation),
+                s.Boundary(11, s_dispatchContinuation),
+                s.Sync(12, 90),
+                s.Sync(13, 70),
+                s.Boundary(14, Wrapper(0)),
+                s.Boundary(15, s_dispatchContinuation),
+                s.Boundary(16, s_dispatchContinuation),
+                s.Sync(17, 80),
+                s.Boundary(18, Wrapper(0)),
+                s.Boundary(19, s_dispatchContinuation),
+                s.Boundary(20, s_dispatchContinuation),
+                s.Sync(21, 99),
+            };
+
+            AsyncProfilerStitchResult result = s.Run(sync, new[] { inner, outer });
+
+            Assert.Equal(
+                new[] { 10, 11, 12, 13, 401, 17, 501, 21 }.Select(Scenario.CA),
+                result.Frames.Select(frame => frame.CodeAddress));
+            Assert.All(result.Frames.Take(3), frame => Assert.Equal(AsyncProfilerStitchedFrameOrigin.Sync, frame.Origin));
+            Assert.Same(inner, result.Frames[3].Context);
+            Assert.Same(outer, result.Frames[5].Context);
+            Assert.Equal(2, result.SegmentPlacements.Count);
+            Assert.Equal(0, result.Diagnostics.V2SyncLayoutUsed);
+        }
+
+        [Fact]
         public void V2_InnerWrapperFreeDispatch_WithoutVerifiedOuterKeepsSyncLayout()
         {
             var s = new Scenario();

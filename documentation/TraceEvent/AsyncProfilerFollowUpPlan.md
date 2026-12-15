@@ -512,6 +512,9 @@ ownership/layout guards. Default and structural views change only where stated. 
   RV-F12 reproduced and fixed. An open V1 call stack with an unnamed dispatcher is accepted when ordered physical bodies and a
   completion marker prove it fully completed; a completion count alone is not accepted
   (`MixedV2InnerAndV1Outer_CompletionMarkerRemovesFinalV1Frame(openOuter: true)`).
+  RV-F13 reproduced and fixed. A dispatch pair leaf-ward of the first wrapper no longer forces the wrapper-free path when that
+  wrapper's adjacent body matches the inner call stack; normal wrapper matching runs and the completed pair stays physical
+  (`V2_CompletedDispatchPairAboveLiveInnerWrapper_StitchesBothCallStacks`).
 - IDs prefixed `RV-` are PR #2517 review comments, not work items.
 - Write one regression test per deferred review comment. Fix the code only if the test fails:
   - RV-F11: V1 reset replay ownership during a nested stitch.
