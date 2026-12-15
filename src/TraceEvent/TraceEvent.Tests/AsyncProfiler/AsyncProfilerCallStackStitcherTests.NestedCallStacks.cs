@@ -383,12 +383,17 @@ namespace TraceEventTests
             Assert.Equal(0, result.Diagnostics.BoundariesNotFound);
         }
 
-        [Fact]
-        public void MixedV2InnerAndV1Outer_CompletionMarkerRemovesFinalV1Frame()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void MixedV2InnerAndV1Outer_CompletionMarkerRemovesFinalV1Frame(bool openOuter)
         {
+            // A trace can end while the enclosing V1 dispatcher still runs the inner continuation, leaving its
+            // interval open. The physical completion proof also verifies that open call stack.
             var s = new Scenario();
             AsyncProfilerCallStack outer = s.Segment(AsyncCallstackKind.StateMachineAsync,
-                frameCodeAddrs: new[] { 800, 801 }, frameMethods: new[] { 20, 21 });
+                frameCodeAddrs: new[] { 800, 801 }, frameMethods: new[] { 20, 21 },
+                endQpc: openOuter ? long.MaxValue : AsyncProfilerStackTestData.ClosedEndQpc);
             AsyncProfilerCallStack inner = s.Segment(AsyncCallstackKind.RuntimeAsync,
                 frameCodeAddrs: new[] { -1, 700 }, frameMethods: new[] { 0, 10 });
 

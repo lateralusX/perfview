@@ -509,6 +509,9 @@ ownership/layout guards. Default and structural views change only where stated. 
   fallback boundary if its slice holds exactly one physical copy of that method and no owner-matching dispatcher exists root-ward.
   Such a host is not counted as an owner-verified dispatcher
   (`StateMachineAsync_ReplayedStartInsideCompletedDispatcher_StitchesAtTheHostDispatcher`).
+  RV-F12 reproduced and fixed. An open V1 call stack with an unnamed dispatcher is accepted when ordered physical bodies and a
+  completion marker prove it fully completed; a completion count alone is not accepted
+  (`MixedV2InnerAndV1Outer_CompletionMarkerRemovesFinalV1Frame(openOuter: true)`).
 - IDs prefixed `RV-` are PR #2517 review comments, not work items.
 - Write one regression test per deferred review comment. Fix the code only if the test fails:
   - RV-F11: V1 reset replay ownership during a nested stitch.

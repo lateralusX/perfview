@@ -600,7 +600,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// Whether a call stack still open at trace end lacks physical evidence that it is running in this sample.
         /// Its end events may be missing, so only a matched dispatcher or a recovered physical alignment keeps it.
         /// A V1 dispatcher that does not name its state machine (a standalone dispatcher or a shared-generic box)
-        /// can belong to any work, so V1 also needs a matched owner or its current or completing method on the stack.
+        /// can belong to any work, so V1 also needs a matched owner, its current or completing method on the stack,
+        /// or ordered physical bodies and a completion marker proving the call stack fully completed.
         /// Closed call stacks are bounded by their end events and are never rejected.
         /// </summary>
         private static bool IsUnverifiedOpenCallStack(in CallStackMatch match)
@@ -618,6 +619,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             if (match.IsV1 && match.BoundaryFound)
             {
                 return !match.V1DispatcherOwnerVerified &&
+                    !(match.FullyCompleted && match.V1FullCompletionVerified) &&
                     match.CurrentSyncPosition < 0 &&
                     match.CompletingSyncPosition < 0 &&
                     !match.V1CompletionAmbiguous;
@@ -1169,6 +1171,11 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             public bool V1CompletionAmbiguous;
             public bool V1CompletionTailVerified;
 
+            /// <summary>
+            /// Ordered physical bodies and a completion marker prove the V1 call stack fully completed.
+            /// A completion count alone is not this proof.
+            /// </summary>
+            public bool V1FullCompletionVerified;
             /// <summary>The sampled entry is the first V2 dispatch, before any continuation has resumed.</summary>
             public bool InitialV2Dispatch;
 
@@ -1731,6 +1738,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             int recoveredTailPos = -1;
             bool v1CompletionAmbiguous = false;
             bool v1CompletionTailVerified = false;
+            bool v1FullCompletionVerified = false;
             bool completionObserved = context.IsCompletionObserved(segment);
             int completed;
             if (kind == AsyncCallstackKind.RuntimeAsync) // V2
@@ -1777,7 +1785,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                     else
                     {
                         completed = InferV1CompletedFrameCount(frames, sync, pSync, boundaryPos, exceptionCompleted,
-                            boundaryFound, allowFullyCompleted, methodOf, out v1CompletionAmbiguous);
+                            boundaryFound, allowFullyCompleted, methodOf, out v1CompletionAmbiguous, out v1FullCompletionVerified);
                     }
 
                     diagnostics.V1InlineFallbackUsed++;
@@ -1810,6 +1818,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             match.RecoveredSyncEnd = recoveredTailPos;
             match.V1CompletionAmbiguous = v1CompletionAmbiguous;
             match.V1CompletionTailVerified = v1CompletionTailVerified;
+            match.V1FullCompletionVerified = v1FullCompletionVerified;
             match.CompletionObserved = completionObserved;
             return completed;
         }
@@ -1953,9 +1962,10 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             IReadOnlyList<AsyncProfilerStitchSyncFrame> sync, int pSync, int boundaryPos,
             int exceptionCompleted, bool boundaryFound, bool allowFullyCompleted,
             Func<CodeAddressIndex, MethodIndex> methodOf,
-            out bool ambiguous)
+            out bool ambiguous, out bool fullCompletionVerified)
         {
             ambiguous = false;
+            fullCompletionVerified = false;
             int frameCount = frames.FrameCount;
             int nextSegmentFrame = 0;
             int matched = 0;
@@ -2018,6 +2028,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 leafmostMatchedSyncPos > pSync && HasV1CompletionEvidence(sync, pSync, leafmostMatchedSyncPos);
             if (finalMoveNextCompleted)
             {
+                fullCompletionVerified = true;
                 return nextSegmentFrame;
             }
 
