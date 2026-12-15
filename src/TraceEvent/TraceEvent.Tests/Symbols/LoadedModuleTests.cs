@@ -99,6 +99,38 @@ namespace TraceEventTests
             });
         }
 
+        [Fact]
+        public void ManagedModuleLookupAfterUnload_ReusesUnloadedModuleWithoutShadowingEarlierLookups()
+        {
+            WithTrace(managedFirst: true, includeNative: false, log =>
+            {
+                var modules = log.Processes.Single(p => p.ProcessID == ProcessId).LoadedModules;
+                var managed = Assert.IsType<TraceManagedModule>(Assert.Single(modules.Where(m => m is TraceManagedModule)));
+                long moduleId = managed.ModuleID;
+
+                // Shutdown method loads can arrive after the module unload (e.g. the process exits inside the trace).
+                Assert.Same(managed, modules.GetOrCreateManagedModule(moduleId, StartQpc + 80));
+                Assert.Same(managed, modules.GetOrCreateManagedModule(moduleId, StartQpc + 30));
+                Assert.Single(modules.Where(m => m is TraceManagedModule));
+                Assert.Equal(ModulePath, managed.ModuleFile.FilePath, ignoreCase: true);
+            });
+        }
+
+        [Fact]
+        public void RundownOnlyTrace_MethodBeforeModuleRundown_BindsToSingleNamedModule()
+        {
+            SyntheticEtwSource.ConvertAndVerify(() => new ModuleEventSource(managedFirst: true, includeNative: false, rundownOnly: true), log =>
+            {
+                var modules = log.Processes.Single(p => p.ProcessID == ProcessId).LoadedModules;
+                var managed = Assert.IsType<TraceManagedModule>(Assert.Single(modules.Where(m => m is TraceManagedModule)));
+                Assert.Equal(ModulePath, managed.ModuleFile.FilePath, ignoreCase: true);
+
+                TraceCodeAddress address = Assert.Single(log.CodeAddresses.Where(a => a.Address == JitIp));
+                Assert.Equal(managed.ModuleFile.ModuleFileIndex, address.ModuleFile.ModuleFileIndex);
+                Assert.Contains("Scenario.Type.Method", address.FullMethodName);
+            });
+        }
+
         #region private
 
         private static void AssertLookup(TraceLog log, TraceLoadedModuleKind kind, long qpc, TraceLoadedModule expected)
@@ -113,19 +145,60 @@ namespace TraceEventTests
 
         private unsafe sealed class ModuleEventSource : SyntheticEtwSource
         {
-            public ModuleEventSource(bool managedFirst, bool includeNative) : base(StartQpc, ProcessId)
+            public ModuleEventSource(bool managedFirst, bool includeNative, bool rundownOnly = false) : base(StartQpc, ProcessId)
             {
                 m_moduleId = managedFirst ? ImageBase - 0x10000 : ImageBase + 0x10000;
                 m_includeNative = includeNative;
+                m_rundownOnly = rundownOnly;
             }
 
             public override bool Process()
             {
+                if (m_rundownOnly)
+                {
+                    // Late attach: no loader events. A sampled JIT frame is bound by the end rundown, where the
+                    // method record precedes the record of its module.
+                    Emit(KernelTraceEventParser.PerfInfoTaskGuid, 0, 46, StartQpc + 10, classic: true, write: w =>
+                    {
+                        w.Write(JitIp);
+                        w.Write(ThreadId);
+                        w.Write(1);
+                    });
+                    Emit(KernelTraceEventParser.StackWalkTaskGuid, 0, 32, StartQpc + 11, classic: true, write: w =>
+                    {
+                        w.Write(StartQpc + 10);
+                        w.Write(ProcessId);
+                        w.Write(ThreadId);
+                        w.Write(JitIp);
+                    });
+                    MethodRundown(StartQpc + 80);
+                    Managed(StartQpc + 90, 154, 36, ClrRundownTraceEventParser.ProviderGuid);
+                    return true;
+                }
+
                 if (m_includeNative) { Image(StartQpc + 10, 10); }
                 Managed(StartQpc + 20, 152, 33);
                 Managed(StartQpc + 60, 153, 34);
                 if (m_includeNative) { Image(StartQpc + 70, 2); }
                 return true;
+            }
+
+            private void MethodRundown(long qpc)
+            {
+                Emit(ClrRundownTraceEventParser.ProviderGuid, 144, 40, qpc, classic: false, write: w =>
+                {
+                    w.Write(0x9000UL);
+                    w.Write(m_moduleId);
+                    w.Write(JitStart);
+                    w.Write(0x100);
+                    w.Write(0x06000001);
+                    w.Write((int)MethodFlags.Jitted);
+                    WriteString(w, "Scenario.Type");
+                    WriteString(w, "Method");
+                    WriteString(w, "void  ()");
+                    w.Write((ushort)1);
+                    w.Write(0L);
+                });
             }
 
             private void Image(long qpc, byte opcode)
@@ -142,9 +215,11 @@ namespace TraceEventTests
                 });
             }
 
-            private void Managed(long qpc, ushort id, byte opcode)
+            private void Managed(long qpc, ushort id, byte opcode) => Managed(qpc, id, opcode, ClrTraceEventParser.ProviderGuid);
+
+            private void Managed(long qpc, ushort id, byte opcode, Guid provider)
             {
-                Emit(ClrTraceEventParser.ProviderGuid, id, opcode, qpc, classic: false, write: w =>
+                Emit(provider, id, opcode, qpc, classic: false, write: w =>
                 {
                     w.Write(m_moduleId);
                     w.Write(0xBABEL);
@@ -163,7 +238,7 @@ namespace TraceEventTests
             }
 
             private void Emit(Guid provider, ushort id, byte opcode, long qpc, bool classic, Action<BinaryWriter> write) =>
-                Emit(provider, id, opcode, qpc, threadId: 5000, classic, Payload(write));
+                Emit(provider, id, opcode, qpc, threadId: ThreadId, classic, Payload(write));
 
             private static void WriteString(BinaryWriter writer, string value)
             {
@@ -173,11 +248,15 @@ namespace TraceEventTests
 
             private readonly ulong m_moduleId;
             private readonly bool m_includeNative;
+            private readonly bool m_rundownOnly;
         }
 
         private const int ProcessId = 1234;
+        private const int ThreadId = 5000;
         private const long StartQpc = 100_000;
         private const ulong ImageBase = 0x200000;
+        private const ulong JitStart = 0x300000;
+        private const ulong JitIp = JitStart + 0x10;
         private const string ModulePath = @"C:\runtime\System.Private.CoreLib.dll";
         private static readonly Guid ManagedPdb = new Guid("b6b2c395-5814-2d32-1a69-05d71e8d5b21");
         private static readonly Guid NativePdb = new Guid("bf980aa4-0c4e-1606-4356-56ae9a3ff5b6");

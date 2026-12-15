@@ -101,7 +101,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | R4 | One wrapper reset per crossed 32-slot boundary on V2 unwind | runtime (+ perfview test/doc) | S | - | runtime review | In PR: dotnet/runtime#139348 (perfview test added) |
 | R5 | Clarify manifest schema-version comment | runtime | XS | - | - | In PR: dotnet/runtime#139348 |
 | U1 | TraceLog borrowed user stack (U+K+U) | perfview TraceLog | M | - | - | Open |
-| U2 | Post-unload placeholder module shadows CoreLib | perfview TraceLog | S | - | - | Open |
+| U2 | Post-unload placeholder module shadows CoreLib | perfview TraceLog | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | Open |
 | D1 | Detect missing session start | perfview | S | - | - | Open |
 | D2 | Diagnostic counter quality | perfview | S | - | - | Open |
@@ -254,6 +254,9 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
   `timeQPC` so it does not cover earlier addresses.
 - **Tests.** A TraceLog unit test with module load, unload, then a late method event: addresses before the unload still resolve to the original module.
 - **Validation.** `BoundariesNotFound` on ETW MinOpts returns to the level seen in an optimized (non-MinOpts) capture (~2-3k).
+- **Status.** Fixed: a lookup after unload reuses the most recently unloaded module with the same ModuleID (no placeholder).
+  A real ModuleID reuse still gets a new module from its ModuleLoad. Test: `LoadedModuleTests.ManagedModuleLookupAfterUnload_ReusesUnloadedModuleWithoutShadowingEarlierLookups`.
+  Capture validation pending (final validation).
 
 ### U3 - V1 frames from the final async flush bind to a duplicate post-unload module (EventPipe)
 - **Problem.** The app module record unloads. The final rundown then creates a second module record for the same DLL path. V1 frames interned

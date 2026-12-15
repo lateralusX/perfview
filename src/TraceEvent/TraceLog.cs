@@ -7568,6 +7568,17 @@ namespace Microsoft.Diagnostics.Tracing.Etlx
             TraceManagedModule module = FindManagedModuleAndIndex(managedModuleID, timeQPC, out index);
             if (module == null)
             {
+                // A lookup after the module unloaded (e.g. shutdown method loads when the process exits inside
+                // the trace) reuses the most recently unloaded module with this ID. FindManagedModuleAndIndex
+                // stops on it because modules with the same ID are sorted by unload time. Creating an unbounded
+                // placeholder here would sort after it and shadow it for lookups at every earlier time.
+                // A real ModuleID reuse still gets a new module from its ModuleLoad (ManagedModuleLoadOrUnload).
+                if (index >= 0 && modules[index] is TraceManagedModule unloaded &&
+                    unloaded.key == (ulong)managedModuleID && unloaded.unloadTimeQPC <= timeQPC)
+                {
+                    return unloaded;
+                }
+
                 // We need to make a new module entry (which is pretty empty)
                 TraceModuleFile newModuleFile = process.Log.ModuleFiles.GetOrCreateModuleFile(null, 0);
                 module = new TraceManagedModule(process, newModuleFile, managedModuleID);
