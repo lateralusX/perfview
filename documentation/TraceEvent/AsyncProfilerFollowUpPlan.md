@@ -117,7 +117,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | F10 | Async iterator yield presentation | perfview | M | F1 | **yes (pick option)** | Open |
 | F11 | Multi-segment wrapper-free stitching | perfview | L | F2 | **yes (design)** | Open |
 | F12 | Parent context placement option | perfview | M | - | design agreed | Open |
-| F13 | PR #2517 review regression tests (RV-F11..RV-F14, RV-F24-2) | perfview | S | - | - | Open |
+| F13 | PR #2517 review regression tests (RV-F11..RV-F14, RV-F24-2) | perfview | S | - | - | In progress |
 | X1 | V1 kickoff signatures via portable PDB | perfview | M | - | API shape | Open |
 | X2 | Await edges in TraceEvent (consumer of R2) | perfview | L | R2 | - | Open |
 | X3 | TPL integration with logical async stacks | perfview | L | R3 | API shape | Open |
@@ -502,6 +502,9 @@ ownership/layout guards. Default and structural views change only where stated. 
   `HttpConnection.ProcessRequestsAsync` is the same in both modes.
 
 ### F13 - PR #2517 review regression tests
+- **Status.** In progress (lateralusX/async-profiler-followup-plan): RV-F14 reproduced and fixed. The V1 current-frame match now
+  prefers the dispatcher-nearest copy when the current method has no completed copy, so a synchronous startup of a new invocation
+  no longer displaces the resumed body (`StateMachineAsync_RecursiveSynchronousStartup_KeepsTheResumedBodyCurrent`).
 - IDs prefixed `RV-` are PR #2517 review comments, not work items.
 - Write one regression test per deferred review comment. Fix the code only if the test fails:
   - RV-F11: V1 reset replay ownership during a nested stitch.

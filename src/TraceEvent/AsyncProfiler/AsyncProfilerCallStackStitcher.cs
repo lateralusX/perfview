@@ -2111,21 +2111,38 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return -1;
             }
 
-            // Pick the leaf-most matching physical frame. Completed copies of the same state machine, if any,
+            // Start from the leaf-most matching physical frame. Completed copies of the same state machine, if any,
             // occur among its callers during an inline-resume cascade.
             int carrier = allowBoxCarrier
                 ? FindV1BoxCarrier(frames, sync, pSync, boundaryPos, methodOf)
                 : -1;
 
+            int match = -1;
             for (int i = pSync; i < boundaryPos; i++)
             {
                 if (MatchesV1Method(sync[i], current, i == carrier))
                 {
-                    return i;
+                    match = i;
+                    break;
                 }
             }
 
-            return -1;
+            if (match < 0 || match == carrier)
+            {
+                return match;
+            }
+
+            // Without a completed copy of the current method among its callers, a root-ward copy is the
+            // resumed body and leaf-ward copies are synchronous startups of new invocations.
+            for (int i = boundaryPos - 1; i > match; i--)
+            {
+                if (sync[i].Method == current)
+                {
+                    return IsCurrentMethodAlsoCompleted(frames, completed, methodOf) ? match : i;
+                }
+            }
+
+            return match;
         }
 
         private static int FindV1BoxCarrier(AsyncProfilerCallStackFrames frames,

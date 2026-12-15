@@ -450,6 +450,50 @@ namespace TraceEventTests
             scenario.AssertProductionStitch();
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void StateMachineAsync_RecursiveSynchronousStartup_KeepsTheResumedBodyCurrent(bool enableNormalization)
+        {
+            // A resumed method synchronously starts a new invocation of itself. Both bodies share one method
+            // identity, so the resumed (dispatcher-adjacent) copy, not the leaf-most startup copy, is current.
+            Frame work = Frame.App("Scenario.RecursiveWork");
+            Frame stateMachine = Frame.App("Scenario+<RecursiveAsync>d__1.MoveNext");
+            Frame[] startup =
+            {
+                stateMachine,
+                Frame.CoreLib("System.Runtime.CompilerServices.AsyncMethodBuilderCore.Start(!!0&)", "MethodBuilderCore.Start"),
+                Frame.CoreLib("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64].Start(!!0&)", "MethodBuilder.Start"),
+            };
+            Frame kickoff = Frame.App("Scenario.RecursiveAsync()");
+            Frame current = stateMachine.Logical("Scenario.RecursiveAsync", -1);
+            Frame callerStateMachine = Frame.App("Scenario+<CallerAsync>d__2.MoveNext");
+            Frame caller = callerStateMachine.Logical("Scenario.CallerAsync", 1);
+            Frame[] root = { Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+            Frame[] remainingStartup = enableNormalization ? Array.Empty<Frame>() : startup;
+            Frame[] expected = new[] { work }.Concat(remainingStartup).Concat(new[] { kickoff, current, caller }).Concat(root).ToArray();
+
+            var scenario = new StitchScenario
+            {
+                Kind = AsyncCallstackKind.StateMachineAsync,
+                Sync = new[] { work }.Concat(startup).Concat(new[] { kickoff, stateMachine, Frame.V1MoveNextAsDispatcher }).Concat(root).ToArray(),
+                Async = new[] { stateMachine, callerStateMachine },
+                AsyncStates = new[] { 0, 1 },
+                EnableFrameAnnotations = true,
+                EnableNormalization = enableNormalization,
+                ExpectedStitched = expected,
+                ExpectedWithoutInfrastructureCleanup = expected,
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 2,
+                    V1InlineFallbackUsed = 2,
+                    V1SynchronousStartupFramesCollapsed = enableNormalization ? 6 : 0,
+                },
+            };
+
+            scenario.AssertProductionStitch();
+        }
+
         [Fact]
         public void StateMachineAsync_ReentrantPatternInterruptedByUnknownFrame_IsPreserved()
         {
