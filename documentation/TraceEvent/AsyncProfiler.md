@@ -509,6 +509,9 @@ called reentrantly.
   events are observed, progress is counted from the recorded events, and
   without unwind events the unwound methods are not counted.
 
+Open follow-up work (runtime and TraceEvent) is tracked in
+[AsyncProfilerFollowUpPlan.md](AsyncProfilerFollowUpPlan.md).
+
 ## Implementation map
 
 Implementation files are under `src\TraceEvent\AsyncProfiler`. Parser
