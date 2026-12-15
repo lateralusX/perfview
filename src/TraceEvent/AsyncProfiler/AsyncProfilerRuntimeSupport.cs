@@ -1202,7 +1202,10 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return new FrameClassification(AsyncProfilerStitchSyncFrameKind.V1MethodHelper, RuntimeFrameKind.V1BuilderSetResult);
             }
 
-            return method == RuntimeNames.Builders.Start ? (FrameClassification)RuntimeFrameKind.V1Startup : AsyncProfilerStitchSyncFrameKind.V1MethodHelper;
+            bool isStartup =
+                method == RuntimeNames.Builders.Start ||
+                (method == RuntimeNames.Builders.IteratorMoveNext && typeName == RuntimeNames.Builders.Iterator);
+            return isStartup ? (FrameClassification)RuntimeFrameKind.V1Startup : AsyncProfilerStitchSyncFrameKind.V1MethodHelper;
         }
 
         private static bool IsHelperFrame(AsyncProfilerStitchedFrame frame, RuntimeFrameKind helper) =>

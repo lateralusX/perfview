@@ -623,6 +623,12 @@ namespace TraceEventTests
             "System.Private.CoreLib!System.Runtime.CompilerServices.AsyncIteratorMethodBuilder.Complete()",
             AsyncProfilerStitchSyncFrameKind.V1MethodHelper)]
         [InlineData(
+            "System.Private.CoreLib!System.Runtime.CompilerServices.AsyncIteratorMethodBuilder.MoveNext(!!0&)",
+            RuntimeFrameKind.V1Startup)]
+        [InlineData(
+            "System.Private.CoreLib!System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64].MoveNext(!!0&)",
+            AsyncProfilerStitchSyncFrameKind.V1MethodHelper)]
+        [InlineData(
             "System.Private.CoreLib!System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter.System.Runtime.CompilerServices.IStateMachineBoxAwareAwaiter.AwaitUnsafeOnCompleted(class System.Runtime.CompilerServices.IAsyncStateMachineBox)",
             RuntimeFrameKind.V1AwaiterRegistration)]
         [InlineData(

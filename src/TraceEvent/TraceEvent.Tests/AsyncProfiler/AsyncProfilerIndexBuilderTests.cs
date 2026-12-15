@@ -1183,6 +1183,26 @@ namespace TraceEventTests
         }
 
         [Fact]
+        public void WrapperResets_AtSameTimestamp_AreEachCounted()
+        {
+            // A V2 exception unwind that crosses several 32-slot boundaries emits one reset per
+            // crossed boundary, all before the unwind event and usually at the same timestamp.
+            // Each reset must count, so the wrapper position is resets * 32 + slot.
+            var computer = Compute(new AsyncProfilerBufferBuilder(ThreadA)
+                .Armed(Start)
+                .ResumeRuntimeStack(Start + 10, dispatcher: 1, new ulong[] { 0xA }, continuationIndex: 0)
+                .WrapperReset(Start + 15)
+                .WrapperReset(Start + 15)
+                .UnwindRuntimeException(Start + 15, frames: 40)
+                .SuspendRuntime(Start + 30));
+
+            AsyncProfilerCallStack cs = Assert.Single(computer.GetCallStacks(Key(ThreadA), Start + 20));
+            Assert.Equal(0, cs.GetWrapperResetCount(Start + 14));
+            Assert.Equal(2, cs.GetWrapperResetCount(Start + 15));
+            Assert.Equal(2 * 32 + 6, cs.GetCompletedFrameCount(Start + 20, currentMethodIndex: 6));
+        }
+
+        [Fact]
         public void CompletedFrameCount_WrapperSlot_SubtractsContinuationIndexBaseOnLateAttach()
         {
             var early = Compute(new AsyncProfilerBufferBuilder(ThreadA)

@@ -83,6 +83,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             public const string PooledBoxName = "StateMachineBox";
             public const string PooledBoxType = GenericPoolingValueTaskType + "+" + PooledBoxName;
             public const string Start = "Start";
+            public const string IteratorMoveNext = "MoveNext";
             public const string AwaitUnsafeOnCompleted = "AwaitUnsafeOnCompleted";
             public const string SetExistingTaskResult = "SetExistingTaskResult";
             public const string SetResult = "SetResult";

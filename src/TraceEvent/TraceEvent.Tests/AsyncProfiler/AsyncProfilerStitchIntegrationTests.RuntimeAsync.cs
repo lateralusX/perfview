@@ -2166,6 +2166,78 @@ namespace TraceEventTests
         }
 
         [Fact]
+        public void RuntimeAsync_AsyncIteratorReentry_IsNormalizedLikeStartup()
+        {
+            const string stateMachine = "Scenario+<IterateAsync>d__3";
+            Frame work = Frame.App("Scenario.IteratorWork");
+            Frame iteratorBody = Frame.App(stateMachine + ".MoveNext()");
+            Frame coreStart = Frame.CoreLib(
+                "System.Runtime.CompilerServices.AsyncMethodBuilderCore.Start(" + stateMachine + "&)",
+                "AsyncMethodBuilderCore.Start");
+            Frame iteratorMoveNext = Frame.CoreLib(
+                "System.Runtime.CompilerServices.AsyncIteratorMethodBuilder.MoveNext(" + stateMachine + "&)",
+                "AsyncIteratorMethodBuilder.MoveNext");
+            Frame moveNextAsync = Frame.App(
+                stateMachine + ".System.Collections.Generic.IAsyncEnumerator<System.Int32>.MoveNextAsync()");
+            Frame outerCurrent = Frame.App("Scenario.ConsumeV2Async");
+            Frame outerParent = Frame.App("Scenario.ConsumeV2ParentAsync");
+
+            var scenario = new StitchScenario
+            {
+                Sync = new[]
+                {
+                    work,
+                    iteratorBody,
+                    coreStart,
+                    iteratorMoveNext,
+                    moveNextAsync,
+                    outerCurrent,
+                    Frame.V2Wrapper(0),
+                    Frame.V2InstrumentedDispatch,
+                    Frame.V2Dispatch,
+                    Frame.ThreadPoolDispatch,
+                    Frame.WorkerThreadStart,
+                },
+                Async = new[]
+                {
+                    outerCurrent,
+                    outerParent,
+                },
+                ExpectedStitched = new[]
+                {
+                    work,
+                    iteratorBody.Logical("Scenario.IterateAsync"),
+                    moveNextAsync,
+                    outerCurrent,
+                    outerParent,
+                    Frame.ThreadPoolDispatch,
+                    Frame.WorkerThreadStart,
+                },
+                ExpectedWithoutNormalization = new[]
+                {
+                    work,
+                    iteratorBody,
+                    coreStart,
+                    iteratorMoveNext,
+                    moveNextAsync,
+                    outerCurrent,
+                    outerParent,
+                    Frame.ThreadPoolDispatch,
+                    Frame.WorkerThreadStart,
+                },
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 2,
+                    V1SynchronousMoveNextFramesNormalized = 2,
+                    V1SynchronousStartupFramesCollapsed = 4,
+                    V2InfrastructureFramesCollapsed = 4,
+                },
+            };
+
+            scenario.AssertProductionStitch();
+        }
+
+        [Fact]
         public void RuntimeAsync_ActivityGroupingDisabled_UsesConsistentThreadRoot()
         {
             var scenario = new StitchScenario
