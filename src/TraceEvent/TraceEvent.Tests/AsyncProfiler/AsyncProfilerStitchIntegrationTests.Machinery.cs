@@ -1011,6 +1011,86 @@ namespace TraceEventTests
         /// machine box whose call stack has not started yet. The unowned leafward frames must not stop the completion
         /// sequence from folding, and they still get the guarded per-frame cleanup.
         /// </summary>
+        private static readonly Frame s_valueTaskSourceSignalCompletion = Frame.CoreLib(
+            "System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore`1[System.Int32].SignalCompletion()",
+            "MRVTSC.SignalCompletion");
+
+        private static readonly Frame s_valueTaskSourceInvokeContinuation = Frame.CoreLib(
+            "System.Threading.Tasks.Sources.ManualResetValueTaskSourceCoreShared.InvokeContinuationWithContext(class System.Action`1<class System.Object>,class System.Object,class System.Object,bool)",
+            "MRVTSCShared.InvokeContinuationWithContext");
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void V1CompletionMachinery_FoldsValueTaskSourceContinuationsIntoTheV2Dispatch(bool notInlined)
+        {
+            Frame[] source = notInlined
+                ? new[] { s_valueTaskSourceInvokeContinuation, s_valueTaskSourceSignalCompletion }
+                : new[] { s_valueTaskSourceSignalCompletion };
+            StitchScenario scenario = CreateInlinedPooledCompletionHopScenario(source);
+            scenario.AssertTransformContext = context =>
+            {
+                AsyncProfilerStitchedFrame completing = Assert.Single(context.Frames.Where(frame =>
+                    frame.Origin == AsyncProfilerStitchedFrameOrigin.V1CompletedBody));
+                AsyncProfilerStitchedFrame marker = Assert.Single(context.Frames.Where(frame =>
+                    frame.Presentation == AsyncProfilerStitchedFramePresentation.AsyncInfrastructureFrames));
+                Assert.Same(completing.Context, marker.Context);
+            };
+            scenario.AssertProductionStitch();
+        }
+
+        [Theory]
+        [InlineData("application")]
+        [InlineData("foreign")]
+        [InlineData("lookalike")]
+        [InlineData("unresolved")]
+        [InlineData("no-dispatch-pair")]
+        public void V1CompletionMachinery_KeepsUnverifiedValueTaskSourceContinuations(string obstruction)
+        {
+            Frame source = obstruction == "foreign"
+                ? Frame.Library("OtherRuntime", s_valueTaskSourceSignalCompletion.SymbolName, "ForeignSignalCompletion")
+                : obstruction == "lookalike"
+                    ? Frame.CoreLib(s_valueTaskSourceSignalCompletion.SymbolName.Replace(
+                        "ManualResetValueTaskSourceCore`1", "OtherValueTaskSourceCore`1"), "LookalikeSignalCompletion")
+                    : s_valueTaskSourceSignalCompletion;
+            StitchScenario scenario = CreateInlinedPooledCompletionHopScenario(source);
+            if (obstruction == "unresolved")
+            {
+                scenario.OmitSymbolFor = source;
+            }
+
+            Frame callback = Frame.App("Scenario.SynchronousCallback");
+            Frame[] leafward;
+            Frame[] expectedLeafward;
+            if (obstruction == "application")
+            {
+                leafward = new[] { Frame.V2InstrumentedDispatch, Frame.V2Dispatch, callback };
+                expectedLeafward = new[] { Frame.V2InstrumentedDispatch.DispatcherFrames(), callback };
+            }
+            else if (obstruction == "no-dispatch-pair")
+            {
+                leafward = new[] { callback };
+                expectedLeafward = leafward;
+            }
+            else
+            {
+                leafward = new[] { Frame.V2InstrumentedDispatch, Frame.V2Dispatch };
+                expectedLeafward = new[] { Frame.V2InstrumentedDispatch.DispatcherFrames() };
+            }
+
+            Frame native = scenario.Sync[0];
+            Frame[] syncTail = scenario.Sync.Skip(4).ToArray();
+            Frame[] expectedTail = scenario.ExpectedStitched.Skip(2).ToArray();
+            Frame[] cleanupTail = scenario.ExpectedWithoutInfrastructureCleanup.Skip(4).ToArray();
+            scenario.Sync = new[] { native }.Concat(leafward).Concat(new[] { source }).Concat(syncTail).ToArray();
+            scenario.ExpectedWithoutInfrastructureCleanup = new[] { native }.Concat(leafward).Concat(new[] { source })
+                .Concat(cleanupTail).ToArray();
+            scenario.ExpectedStitched = new[] { native }.Concat(expectedLeafward).Concat(new[] { source })
+                .Concat(expectedTail).ToArray();
+            scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = obstruction == "no-dispatch-pair" ? 2 : 6;
+            scenario.AssertProductionStitch();
+        }
+
         [Fact]
         public void V1CompletionMachinery_UnownedLeafwardHandoffDoesNotProtectTheCompletion()
         {
@@ -1317,6 +1397,33 @@ namespace TraceEventTests
                 Frame.CoreLib("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64].SetExistingTaskResult(class System.Object)",
                     "Builder.SetExistingTaskResult"),
             };
+            return CreateV1CompletionMachineryScenario(scenario, prefix, yield);
+        }
+
+        /// <summary>
+        /// A completed pooled V1 body whose inlined completion signals the pooled source, which runs a V2 dispatch
+        /// directly (leaf-to-root: native work, V2 dispatch pair, <paramref name="hop"/>, completed V1 body).
+        /// </summary>
+        private static StitchScenario CreateInlinedPooledCompletionHopScenario(params Frame[] hop)
+        {
+            Frame yield = Frame.CoreLib(
+                "System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter+<>c.<OutputCorrelationEtwEvent>b__6_0(System.Action,System.Threading.Tasks.Task)",
+                "Yield.Correlation");
+            StitchScenario scenario = CreateYieldRuntimeBridgeScenario(AsyncCallstackKind.StateMachineAsync, yield);
+            Frame[] prefix = new[]
+            {
+                Frame.Library("coreclr", "MethodDesc.PrepareCode", "NativeWork"),
+                Frame.V2InstrumentedDispatch,
+                Frame.V2Dispatch,
+            }.Concat(hop).ToArray();
+            scenario = CreateV1CompletionMachineryScenario(scenario, prefix, yield);
+            scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = 6 + 2 * hop.Length;
+            scenario.ExpectedDiagnostics.ProfilerEnvelopeFramesCollapsed = 0;
+            return scenario;
+        }
+
+        private static StitchScenario CreateV1CompletionMachineryScenario(StitchScenario scenario, Frame[] prefix, Frame yield)
+        {
             Frame[] logical = scenario.ExpectedStitched.Skip(1).Take(2).ToArray();
             scenario.Sync = prefix.Concat(scenario.Sync.Skip(1)).ToArray();
             scenario.ExpectedWithoutInfrastructureCleanup = prefix.Concat(logical)

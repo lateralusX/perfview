@@ -139,6 +139,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             TaskResult,
             TaskCompletionSourceResult,
             ValueTaskSourceAsTaskAdapter,
+            ValueTaskSourceContinuations,
             SchedulerEntry,
             RuntimeInitialization,
             ProfilerCapture,
@@ -329,7 +330,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             }
 
             string boxTypeName = declaringType.Substring(0, argumentsStart);
-            if (!boxTypeName.EndsWith(RuntimeNames.StateMachineBoxes.GenericTypeSuffix, StringComparison.Ordinal))
+            if (!boxTypeName.EndsWith(RuntimeNames.StateMachineBoxes.GenericTypeSuffix, StringComparison.Ordinal) &&
+                !IsPooledStateMachineBoxExecution(frameName))
             {
                 return false;
             }
@@ -1212,6 +1214,13 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             frame.Origin == AsyncProfilerStitchedFrameOrigin.Sync && frame.SyncClassification.RuntimeKind == helper;
 
         /// <summary>Checks for two distinct V2 dispatch methods at <paramref name="dispatch"/>, within [dispatch, end).</summary>
+        /// <summary>
+        /// Checks that the two frames directly leafward of <paramref name="index"/> are a physical V2 dispatch pair.
+        /// The caller still verifies call-stack and runtime ownership.
+        /// </summary>
+        internal static bool HasLeafwardV2DispatchPair(AsyncProfilerCallStackTransformState context, int index) =>
+            index >= 2 && IsV2DispatchPair(context, index - 2, index);
+
         private static bool IsV2DispatchPair(AsyncProfilerCallStackTransformState context, int dispatch, int end)
         {
             if (end - dispatch < 2)
@@ -1331,7 +1340,23 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return false;
             }
 
-            return IsV1DispatcherTypeName(declaringType);
+            return IsV1DispatcherTypeName(declaringType) || IsPooledStateMachineBoxExecution(frameName);
+        }
+
+        /// <summary>
+        /// Recognizes the generic pooled ValueTask box's execution methods. The non-generic base box only completes
+        /// or registers the pooled source, so its members keep their builder and completion classifications.
+        /// </summary>
+        private static bool IsPooledStateMachineBoxExecution(string frameName)
+        {
+            string method = GetBareMethodName(frameName);
+            if (method != RuntimeNames.StateMachineBoxes.MoveNext && method != RuntimeNames.StateMachineBoxes.ExecutionContextCallback)
+            {
+                return false;
+            }
+
+            return IsMethodOnType(frameName, RuntimeNames.Builders.GenericPooledBoxType, method) ||
+                IsMethodOnType(frameName, RuntimeNames.Builders.GenericPoolingValueTaskType, method, RuntimeNames.Builders.GenericPooledBoxName);
         }
 
         private static bool IsV1DispatcherImplementingType(string frameName)
@@ -1437,6 +1462,16 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             if (IsValueTaskSourceAsTaskAdapter(frameName, method))
             {
                 return RuntimeFrameKind.ValueTaskSourceAsTaskAdapter;
+            }
+
+            bool isValueTaskSourceContinuations =
+                (method == RuntimeNames.ValueTaskSources.SignalCompletion &&
+                 IsMethodOnType(frameName, RuntimeNames.ValueTaskSources.CoreType, method)) ||
+                (method == RuntimeNames.ValueTaskSources.InvokeContinuationWithContext &&
+                 IsMethodOnType(frameName, RuntimeNames.ValueTaskSources.SharedType, method));
+            if (isValueTaskSourceContinuations)
+            {
+                return RuntimeFrameKind.ValueTaskSourceContinuations;
             }
 
             bool isV2ContinuationGetResult =

@@ -234,6 +234,9 @@ namespace TraceEventTests
         [InlineData("System.Private.CoreLib!System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1[System.Int64,V1TraceScenarios+<BurnCpuAsync>d__15].ExecuteDirectly(class System.Threading.Thread)")]
         [InlineData("System.Private.CoreLib!System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1[System.Int64,V1TraceScenarios+<BurnCpuAsync>d__15].MoveNext(class System.Threading.Thread)")]
         [InlineData("System.Private.CoreLib!System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncProfilerAsyncStateMachineBox`1[System.Int64,V1TraceScenarios+<BurnCpuAsync>d__15].InstrumentedMoveNext(class System.Threading.Thread,value class Flags)")]
+        [InlineData("System.Private.CoreLib!System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1+StateMachineBox`1[System.Int32,App+<ReadAsync>d__9].MoveNext()")]
+        [InlineData("System.Private.CoreLib!System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1+StateMachineBox`1[System.Int32,App+<ReadAsync>d__9].ExecutionContextCallback(class System.Object)")]
+        [InlineData("System.Private.CoreLib!System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1[System.Int32]+StateMachineBox`1[App+<ReadAsync>d__9].MoveNext()")]
         public void ClassifyBoundary_RecognizesV1DispatcherInfrastructure(string frameName)
         {
             AsyncProfilerCallStackStitchBoundaryInfo info = AsyncProfilerRuntimeSupport.Common.ClassifyBoundary(frameName);
@@ -258,6 +261,40 @@ namespace TraceEventTests
                 Assert.True(support.TryGetBoxedStateMachineTypeName(box, true, out string stateMachineType));
                 Assert.Equal("Scenario+<Run>d__1", stateMachineType);
                 Assert.False(support.TryGetBoxedStateMachineTypeName(box, false, out _));
+            }
+        }
+
+        [Theory]
+        [InlineData("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1+StateMachineBox`1[System.Int32,App+<ReadAsync>d__9].MoveNext()")]
+        [InlineData("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1+StateMachineBox`1[System.Int32,App+<ReadAsync>d__9].ExecutionContextCallback(class System.Object)")]
+        [InlineData("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1[System.Int32]+StateMachineBox`1[App+<ReadAsync>d__9].MoveNext()")]
+        public void PooledBoxCarrier_ExtractsTheStateMachineType(string name)
+        {
+            foreach (AsyncProfilerRuntimeSupport support in InitialSupport())
+            {
+                Assert.True(support.TryGetBoxedStateMachineTypeName(name, true, out string type));
+                Assert.Equal("App+<ReadAsync>d__9", type);
+
+                // The pooled box executes the state machine exactly like the Task box.
+                string method = name.Substring(name.LastIndexOf("].", System.StringComparison.Ordinal) + 1);
+                string taskBox = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1[System.Int32,App+<ReadAsync>d__9]" + method;
+                Assert.Equal(support.ClassifySynchronousFrame(taskBox, true).Kind, support.ClassifySynchronousFrame(name, true).Kind);
+                Assert.NotEqual(AsyncProfilerStitchSyncFrameKind.None, support.ClassifySynchronousFrame(name, true).Kind);
+            }
+        }
+
+        [Theory]
+        [InlineData("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1+StateMachineBox`1[System.Int32,App+<ReadAsync>d__9].GetResult(int16)")]
+        [InlineData("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1+StateMachineBox[System.Int32].SetResult(!0)")]
+        [InlineData("System.Runtime.CompilerServices.OtherBuilder`1+StateMachineBox`1[System.Int32,App+<ReadAsync>d__9].MoveNext()")]
+        [InlineData("Other.Namespace.PoolingAsyncValueTaskMethodBuilder`1+StateMachineBox`1[System.Int32,App+<ReadAsync>d__9].MoveNext()")]
+        [InlineData("System.Runtime.CompilerServices.StateMachineBox`1[App+<ReadAsync>d__9].MoveNext()")]
+        public void PooledBoxCarrier_RejectsNonExecutionMembersAndLookalikes(string name)
+        {
+            foreach (AsyncProfilerRuntimeSupport support in InitialSupport())
+            {
+                Assert.False(support.TryGetBoxedStateMachineTypeName(name, true, out _));
+                Assert.Equal(AsyncProfilerCallStackStitchBoundaryKind.None, support.ClassifyBoundary(name).Kind);
             }
         }
 

@@ -118,6 +118,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         // helper before it was classified, so neither counts as handoff machinery.
         private static bool IsExcludedHandoffHelper(AsyncProfilerRuntimeSupport.RuntimeFrameKind runtimeKind) =>
             runtimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.ValueTaskSourceAsTaskAdapter ||
+            runtimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.ValueTaskSourceContinuations ||
             runtimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.V2ContinuationGetResult;
     }
 }

@@ -108,7 +108,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | F1 | Completion-relay classification | perfview | M | - | - | Open |
 | F2 | V1 completion proof without CompleteMethod | perfview | M | - | - | Open |
 | F3 | Root resume hop policy | perfview | M | F1; F2 (minimal-mask part) | policy agreed (see F3) | Open |
-| F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | Open |
+| F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | F5 | AsyncIteratorMethodBuilder.MoveNext as startup | perfview | XS | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | F6 | Segment-free V2 cascade fold | perfview | S | - | - | Open |
 | F7 | V1 completion emitter follow-ups (A/B/C) | perfview | S | F2 (part B) | - | Open |
@@ -381,6 +381,9 @@ ownership/layout guards. Default and structural views change only where stated. 
   `[Async V2] ExecuteAwaited` directly over `RunOrScheduleAction` (default) drops to about 0.
 
 ### F4 - Pooled ValueTask state-machine box and inlined pooled hop
+- **Status.** In progress (lateralusX/async-profiler-followup-plan): pooled-box classifier (generic and non-generic builder) and
+  `ValueTaskSourceContinuations` fold done, with unit and integration tests (fold, two-frame non-inlined run, and negatives: application
+  frame between, no V2 pair, foreign module, lookalike type, unresolved frame). Capture validation pending.
 - **Problem.**
   - `PoolingAsyncValueTaskMethodBuilder<T>+StateMachineBox<TStateMachine>.{MoveNext,ExecutionContextCallback}` are
     unclassified, because `TryGetBoxStateMachineTypeName` (~332) and `IsV1DispatcherTypeName` (~1346) accept only

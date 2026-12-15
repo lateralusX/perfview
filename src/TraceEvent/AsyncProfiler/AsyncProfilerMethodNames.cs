@@ -406,6 +406,14 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 }
 
                 typeEnd += nestedTypeName.Length + 1;
+                if (nestedTypeName.IndexOf('`') >= 0 && typeEnd < frameName.Length && frameName[typeEnd] == '[')
+                {
+                    typeEnd = SkipTypeArguments(frameName, typeEnd);
+                    if (typeEnd < 0)
+                    {
+                        return false;
+                    }
+                }
             }
 
             return typeEnd < frameName.Length && frameName[typeEnd] == '.' &&

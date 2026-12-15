@@ -454,6 +454,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                     isDispatcherMarker || boundedStart < i ||
                     context.GetRuntimeSupport(frame.CodeAddress).IsOptionalInfrastructureFrame(frame, boundaryKind) ||
                     IsVerifiedValueTaskSourceAsTaskAdapter(context, i) ||
+                    IsVerifiedValueTaskSourceContinuations(context, i) ||
                     IsFaultedContinuationStepInFaultSpan(context, i, faultSpanStart, minimumStart, mergeEnd);
                 if (!canGroupFrame)
                 {
@@ -908,6 +909,63 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             return (hasV1Producer || belongsToRootwardV1Frame) &&
                 (isBoundedByV1Frames || hasAdjacentInfrastructure);
         }
+
+        /// <summary>
+        /// Verifies a value-task source running continuations inline between a completed pooled V1 body (root-ward)
+        /// and the V2 dispatch pair of the continuation it resumes (leaf-ward). The source may span a contiguous run
+        /// of frames (SignalCompletion and, when not inlined, InvokeContinuationWithContext). Requires the completed
+        /// body and the physical frames to share one call stack and runtime owner. Runs root-to-leaf while the
+        /// dispatch pair is still raw, so root-ward frames of the run may already be markers.
+        /// </summary>
+        private static bool IsVerifiedValueTaskSourceContinuations(
+            AsyncProfilerCallStackTransformState context, int index)
+        {
+            List<AsyncProfilerStitchedFrame> frames = context.Frames;
+            if (context.TraceLog == null ||
+                frames[index].Presentation != AsyncProfilerStitchedFramePresentation.Native ||
+                !IsOwnedActiveValueTaskSourceContinuations(context, frames[index]))
+            {
+                return false;
+            }
+
+            int first = index;
+            while (first > 0 && IsOwnedActiveValueTaskSourceContinuations(context, frames[first - 1]))
+            {
+                first--;
+            }
+
+            int last = index;
+            while (last + 1 < frames.Count && IsOwnedActiveValueTaskSourceContinuations(context, frames[last + 1]))
+            {
+                last++;
+            }
+
+            if (last + 1 >= frames.Count)
+            {
+                return false;
+            }
+
+            AsyncProfilerStitchedFrame completed = frames[last + 1];
+            bool isRootwardCompletedV1Body =
+                completed.Origin == AsyncProfilerStitchedFrameOrigin.V1CompletedBody &&
+                IsActiveV1LogicalFrame(completed) &&
+                ReferenceEquals(frames[index].Context, completed.Context);
+            return isRootwardCompletedV1Body &&
+                AsyncProfilerRuntimeSupport.HasLeafwardV2DispatchPair(context, first) &&
+                frames[first - 1].Presentation == AsyncProfilerStitchedFramePresentation.Native &&
+                frames[first - 2].Presentation == AsyncProfilerStitchedFramePresentation.Native &&
+                HasSameMachineryOwner(context, first - 2, last - first + 3);
+        }
+
+        private static bool IsOwnedActiveValueTaskSourceContinuations(
+            AsyncProfilerCallStackTransformState context, AsyncProfilerStitchedFrame frame) =>
+            frame.Origin == AsyncProfilerStitchedFrameOrigin.Sync &&
+            frame.SyncClassification.RuntimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.ValueTaskSourceContinuations &&
+            frame.CodeAddress != CodeAddressIndex.Invalid &&
+            frame.Method != MethodIndex.Invalid &&
+            frame.Context != null &&
+            frame.ContextKind == AsyncProfilerStitchedFrameContextKind.Active &&
+            context.GetHostModuleOwner(frame.CodeAddress) != ModuleFileIndex.Invalid;
 
         private static bool IsActiveV1LogicalFrame(AsyncProfilerStitchedFrame frame) =>
             frame.Context != null &&
