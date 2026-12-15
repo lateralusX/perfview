@@ -117,7 +117,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | F10 | Async iterator yield presentation | perfview | M | F1 | **yes (pick option)** | Open |
 | F11 | Multi-segment wrapper-free stitching | perfview | L | F2 | **yes (design)** | Open |
 | F12 | Parent context placement option | perfview | M | - | design agreed | Open |
-| F13 | PR #2517 review regression tests (RV-F11..RV-F14, RV-F24-2) | perfview | S | - | - | In progress |
+| F13 | PR #2517 review regression tests (RV-F11..RV-F14, RV-F24-2) | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | X1 | V1 kickoff signatures via portable PDB | perfview | M | - | API shape | Open |
 | X2 | Await edges in TraceEvent (consumer of R2) | perfview | L | R2 | - | Open |
 | X3 | TPL integration with logical async stacks | perfview | L | R3 | API shape | Open |
@@ -515,6 +515,10 @@ ownership/layout guards. Default and structural views change only where stated. 
   RV-F13 reproduced and fixed. A dispatch pair leaf-ward of the first wrapper no longer forces the wrapper-free path when that
   wrapper's adjacent body matches the inner call stack; normal wrapper matching runs and the completed pair stays physical
   (`V2_CompletedDispatchPairAboveLiveInnerWrapper_StitchesBothCallStacks`).
+  RV-F24-2 tested, no code change. Kickoff matching ignores overloads because the state machine does not record its kickoff
+  signature. A kickoff inlined into a same-name forwarding overload folds into that forwarder, which runs its code; this is
+  accepted as inlining-consistent. Exact overloads need X1 (`StateMachineAsync_StartupUnderForwardingOverload_FoldsIntoThePhysicalKickoff`).
+  All F13 review comments are covered.
 - IDs prefixed `RV-` are PR #2517 review comments, not work items.
 - Write one regression test per deferred review comment. Fix the code only if the test fails:
   - RV-F11: V1 reset replay ownership during a nested stitch.

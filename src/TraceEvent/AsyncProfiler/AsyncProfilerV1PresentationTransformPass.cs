@@ -1333,7 +1333,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// </summary>
         /// <remarks>
         /// Overloads are not distinguished: names are compared without parameters because the generated state
-        /// machine does not record its kickoff signature.
+        /// machine does not record its kickoff signature. When a kickoff is inlined into a same-name forwarding
+        /// overload, the startup folds into that forwarder, which physically runs the kickoff code.
         /// </remarks>
         private static bool IsMatchingV1Kickoff(TraceLog traceLog,
             AsyncProfilerStitchedFrame stateMachineMoveNext, AsyncProfilerStitchedFrame kickoff)
