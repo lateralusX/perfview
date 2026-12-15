@@ -505,6 +505,10 @@ ownership/layout guards. Default and structural views change only where stated. 
 - **Status.** In progress (lateralusX/async-profiler-followup-plan): RV-F14 reproduced and fixed. The V1 current-frame match now
   prefers the dispatcher-nearest copy when the current method has no completed copy, so a synchronous startup of a new invocation
   no longer displaces the resumed body (`StateMachineAsync_RecursiveSynchronousStartup_KeepsTheResumedBodyCurrent`).
+  RV-F11 reproduced and fixed. When a V1 dispatcher's owner differs from the replayed call stack's resumed method, it is kept as a
+  fallback boundary if its slice holds exactly one physical copy of that method and no owner-matching dispatcher exists root-ward.
+  Such a host is not counted as an owner-verified dispatcher
+  (`StateMachineAsync_ReplayedStartInsideCompletedDispatcher_StitchesAtTheHostDispatcher`).
 - IDs prefixed `RV-` are PR #2517 review comments, not work items.
 - Write one regression test per deferred review comment. Fix the code only if the test fails:
   - RV-F11: V1 reset replay ownership during a nested stitch.

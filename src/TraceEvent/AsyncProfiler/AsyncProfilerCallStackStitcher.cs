@@ -634,11 +634,11 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 match.Segment, context.MethodOf);
             match.BoundaryFound = match.BoundaryPosition < sync.Count;
 
-            // FindBoundary skips dispatchers owned by another resolved state machine, so a resolved owner here matches.
+            // A replay host dispatcher belongs to another state machine, so only an exact owner match is verified.
             match.V1DispatcherOwnerVerified =
                 match.IsV1 && match.BoundaryFound &&
                 sync[match.BoundaryPosition].DispatcherStateMachineMethod != MethodIndex.Invalid &&
-                GetV1DispatcherOwner(match.Segment, context.MethodOf) != MethodIndex.Invalid;
+                sync[match.BoundaryPosition].DispatcherStateMachineMethod == GetV1DispatcherOwner(match.Segment, context.MethodOf);
             match.Support = match.BoundaryFound
                 ? context.GetRuntimeSupport(sync[match.BoundaryPosition].CodeAddress)
                 : context.RuntimeSupport;
@@ -1609,6 +1609,10 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// A V1 dispatcher whose resolved box belongs to a state machine other than <paramref name="v1Owner"/>'s
         /// resumed method runs other work, so the search continues root-ward. Unresolved identities never reject a
         /// dispatcher. The owner is resolved only when a dispatcher carries an identity.
+        /// A reset during an inline resumption replays the call stack from the resumed continuation while the
+        /// physical dispatcher still belongs to the completed method that resumed it. When no owner-matching
+        /// dispatcher exists root-ward, the first mismatched dispatcher whose slice holds exactly one physical copy
+        /// of the owner is used instead.
         /// </summary>
         private static int FindBoundary(IReadOnlyList<AsyncProfilerStitchSyncFrame> sync,
             int pSync, AsyncCallstackKind segmentKind,
@@ -1618,6 +1622,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             bool ownerResolved = false;
             MethodIndex ownerMethod = MethodIndex.Invalid;
+            int replayHost = -1;
+            AsyncProfilerCallStackStitchBoundaryInfo replayHostInfo = AsyncProfilerCallStackStitchBoundaryInfo.None;
             for (int i = pSync; i < sync.Count; i++)
             {
                 AsyncProfilerCallStackStitchBoundaryInfo info = classify(sync[i].CodeAddress);
@@ -1636,6 +1642,12 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
                         if (ownerMethod != MethodIndex.Invalid && dispatcherOwner != ownerMethod)
                         {
+                            if (replayHost < 0 && CountMethodFrames(sync, pSync, i, ownerMethod) == 1)
+                            {
+                                replayHost = i;
+                                replayHostInfo = info;
+                            }
+
                             continue;
                         }
                     }
@@ -1645,8 +1657,29 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 }
             }
 
+            if (replayHost >= 0)
+            {
+                boundaryInfo = replayHostInfo;
+                return replayHost;
+            }
+
             boundaryInfo = AsyncProfilerCallStackStitchBoundaryInfo.None;
             return sync.Count;
+        }
+
+        private static int CountMethodFrames(IReadOnlyList<AsyncProfilerStitchSyncFrame> sync, int start, int end,
+            MethodIndex method)
+        {
+            int count = 0;
+            for (int i = start; i < end; i++)
+            {
+                if (sync[i].Method == method)
+                {
+                    count++;
+                }
+            }
+
+            return count;
         }
 
         /// <summary>The resumed state-machine method that owns a V1 call stack's dispatcher.</summary>

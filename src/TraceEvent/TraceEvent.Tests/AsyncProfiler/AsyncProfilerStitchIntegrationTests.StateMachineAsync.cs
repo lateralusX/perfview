@@ -495,6 +495,46 @@ namespace TraceEventTests
         }
 
         [Fact]
+        public void StateMachineAsync_ReplayedStartInsideCompletedDispatcher_StitchesAtTheHostDispatcher()
+        {
+            // A configuration reset during an inline resumption replays the call stack from the resumed
+            // continuation B while the physical dispatcher still belongs to the completed method A.
+            Frame work = Frame.App("Scenario.ReplayWork");
+            Frame resumed = Frame.App("Scenario+<ResumedAsync>d__3.MoveNext");
+            Frame completed = Frame.App("Scenario+<CompletedAsync>d__4.MoveNext");
+            Frame callerStateMachine = Frame.App("Scenario+<CallerAsync>d__5.MoveNext");
+            Frame dispatch = Frame.CoreLib(
+                "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncProfilerAsyncStateMachineBox`1[System.Int64,Scenario+<CompletedAsync>d__4].MoveNextAsDispatcher(class System.Threading.Thread,value class Flags)",
+                "Host dispatch");
+            Frame[] root = { Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+
+            Frame[] expected = new[]
+            {
+                work,
+                resumed.Logical("Scenario.ResumedAsync", -1),
+                callerStateMachine.Logical("Scenario.CallerAsync", 1),
+            }.Concat(root).ToArray();
+
+            var scenario = new StitchScenario
+            {
+                Kind = AsyncCallstackKind.StateMachineAsync,
+                Sync = new[] { work, resumed, completed, dispatch }.Concat(root).ToArray(),
+                Async = new[] { resumed, callerStateMachine },
+                AsyncStates = new[] { 0, 1 },
+                EnableFrameAnnotations = true,
+                ExpectedStitched = expected,
+                ExpectedWithoutInfrastructureCleanup = expected,
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 2,
+                    V1InlineFallbackUsed = 2,
+                },
+            };
+
+            scenario.AssertProductionStitch();
+        }
+
+        [Fact]
         public void StateMachineAsync_ReentrantPatternInterruptedByUnknownFrame_IsPreserved()
         {
             Frame work = Frame.App("Scenario.ReentrantWork");
