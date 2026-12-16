@@ -1635,7 +1635,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// A reset during an inline resumption replays the call stack from the resumed continuation while the
         /// physical dispatcher still belongs to the completed method that resumed it. When no owner-matching
         /// dispatcher exists root-ward, the first mismatched dispatcher whose slice holds exactly one physical copy
-        /// of the owner is used instead.
+        /// of the owner is used instead. A call stack still open at trace end may be stale, and that single copy
+        /// can be a new synchronous start of the same method, so open call stacks never use a replay host.
         /// </summary>
         private static int FindBoundary(IReadOnlyList<AsyncProfilerStitchSyncFrame> sync,
             int pSync, AsyncCallstackKind segmentKind,
@@ -1665,7 +1666,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
                         if (ownerMethod != MethodIndex.Invalid && dispatcherOwner != ownerMethod)
                         {
-                            if (replayHost < 0 && CountMethodFrames(sync, pSync, i, ownerMethod) == 1)
+                            if (replayHost < 0 && v1Owner.EndQpc != long.MaxValue &&
+                                CountMethodFrames(sync, pSync, i, ownerMethod) == 1)
                             {
                                 replayHost = i;
                                 replayHostInfo = info;

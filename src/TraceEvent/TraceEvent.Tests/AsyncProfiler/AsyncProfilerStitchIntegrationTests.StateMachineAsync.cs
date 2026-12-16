@@ -535,6 +535,39 @@ namespace TraceEventTests
         }
 
         [Fact]
+        public void StateMachineAsync_OpenCallStackInsideOtherDispatcher_DoesNotUseTheReplayHost()
+        {
+            // A call stack left open at trace end may be stale; its one physical copy can be a new synchronous
+            // start of the same method inside another method's dispatcher, so the physical stack is kept.
+            Frame work = Frame.App("Scenario.ReplayWork");
+            Frame resumed = Frame.App("Scenario+<ResumedAsync>d__3.MoveNext");
+            Frame completed = Frame.App("Scenario+<CompletedAsync>d__4.MoveNext");
+            Frame callerStateMachine = Frame.App("Scenario+<CallerAsync>d__5.MoveNext");
+            Frame dispatch = Frame.CoreLib(
+                "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncProfilerAsyncStateMachineBox`1[System.Int64,Scenario+<CompletedAsync>d__4].MoveNextAsDispatcher(class System.Threading.Thread,value class Flags)",
+                "Host dispatch");
+            Frame[] sync = new[] { work, resumed, completed, dispatch, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+
+            var scenario = new StitchScenario
+            {
+                Kind = AsyncCallstackKind.StateMachineAsync,
+                Sync = sync,
+                Async = new[] { resumed, callerStateMachine },
+                AsyncStates = new[] { 0, 1 },
+                AsyncSegmentsOpen = true,
+                EnableFrameAnnotations = true,
+                ExpectedStitched = sync,
+                ExpectedWithoutInfrastructureCleanup = sync,
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    UnterminatedCallStacksRejected = 2,
+                },
+            };
+
+            scenario.AssertProductionStitch();
+        }
+
+        [Fact]
         public void StateMachineAsync_ReentrantPatternInterruptedByUnknownFrame_IsPreserved()
         {
             Frame work = Frame.App("Scenario.ReentrantWork");

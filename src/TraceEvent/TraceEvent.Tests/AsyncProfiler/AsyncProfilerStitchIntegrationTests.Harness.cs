@@ -418,6 +418,8 @@ namespace TraceEventTests
             public AsyncSegment ContextParent { get; set; }
             // Leaves ContextParent without end events, so it is still open at sample time and trace end.
             public bool ContextParentOpen { get; set; }
+            // Leaves AsyncSegments without end events, so they are still open at sample time and trace end.
+            public bool AsyncSegmentsOpen { get; set; }
             public int ParentMethodCompletions { get; set; }
             public int ParentExceptionCompletions { get; set; }
             public CallStackDiagnosticsExpectation ExpectedDiagnostics { get; set; }
@@ -972,7 +974,7 @@ namespace TraceEventTests
                         .SuspendRuntime(StartQpc + 22);
                 }
 
-                for (int i = segments.Length - 1; i >= 0; i--)
+                for (int i = segments.Length - 1; i >= 0 && !AsyncSegmentsOpen; i--)
                 {
                     long closeQpc = AsyncEndQpc + (segments.Length - 1 - i);
                     if (segments[i].Kind == AsyncCallstackKind.RuntimeAsync)
