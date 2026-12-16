@@ -1040,6 +1040,75 @@ namespace TraceEventTests
         }
 
         [Theory]
+        [InlineData("signal")]
+        [InlineData("callback")]
+        [InlineData("completion")]
+        public void ReentrantHandoff_FoldsValueTaskSourceContinuationsBetweenRunningV1AndNestedV2(string bridgeKind)
+        {
+            Frame innerTarget = Frame.App("Scenario.EchoAsync");
+            Frame innerParent = Frame.App("Scenario.InnerParentAsync");
+            Frame outerIdentity = Frame.App("Scenario+<ReadAsyncInternal>d__1.MoveNext");
+            Frame outerParent = Frame.App("Scenario+<OuterParentAsync>d__2.MoveNext");
+            Frame[] entry = { Frame.V2Wrapper(1), Frame.V2InstrumentedDispatch, Frame.V2Dispatch };
+            Frame boxSetResult = Frame.CoreLib(
+                "System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1+StateMachineBox[System.Int32].SetResult(!0)",
+                "StateMachineBox.SetResult");
+            var bridge = new List<Frame> { s_valueTaskSourceSignalCompletion };
+            Frame[] expectedBridge = Array.Empty<Frame>();
+            if (bridgeKind == "callback")
+            {
+                bridge.Add(Frame.App("Scenario.SynchronousCallback"));
+                expectedBridge = bridge.ToArray();
+            }
+            else if (bridgeKind == "completion")
+            {
+                bridge.Add(Frame.CoreLib(
+                    "System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore`1[System.Int32].SetResult(!0)",
+                    "MRVTSC.SetResult"));
+                bridge.Add(boxSetResult);
+                Frame builderSetResult = Frame.CoreLib(
+                    "System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1[System.Int32].SetResult(!0)",
+                    "PoolingAsyncValueTaskMethodBuilder.SetResult");
+                bridge.Add(builderSetResult);
+                expectedBridge = bridge.ToArray();
+            }
+            Frame[] root = { Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+            Frame[] logical =
+            {
+                outerIdentity.Logical("Scenario.ReadAsyncInternal", -1),
+                outerParent.Logical("Scenario.OuterParentAsync", 5),
+            };
+            Frame[] expected = new[] { innerTarget, innerParent }
+                .Concat(expectedBridge).Concat(logical).Concat(root).ToArray();
+            var scenario = new StitchScenario
+            {
+                Sync = entry.Concat(bridge).Concat(new[] { outerIdentity, Frame.V1MoveNextAsDispatcher }).Concat(root).ToArray(),
+                AsyncSegments = new[]
+                {
+                    new AsyncSegment(AsyncCallstackKind.StateMachineAsync, new[] { outerIdentity, outerParent }, new[] { 0, 5 }),
+                    AsyncSegment.Runtime(Frame.Zero, innerTarget, innerParent),
+                },
+                ExpectedStitched = expected,
+                EnableFrameAnnotations = true,
+                EnableNormalization = true,
+                EnableParentContexts = true,
+                OnlyManagedCodeStacks = true,
+                SkipNormalStackAssertion = true,
+                VerifySampleWeights = true,
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 4,
+                    V2LeafWrapperDropped = 2,
+                    V2InfrastructureFramesCollapsed = 4,
+                    V1InlineFallbackUsed = 2,
+                    AsyncReentrantHandoffFramesCollapsed = bridgeKind == "signal" ? 2 : 0,
+                },
+            };
+
+            scenario.AssertProductionStitch();
+        }
+
+        [Theory]
         [InlineData("application")]
         [InlineData("foreign")]
         [InlineData("lookalike")]

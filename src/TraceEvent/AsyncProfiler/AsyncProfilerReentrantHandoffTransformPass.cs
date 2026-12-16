@@ -93,15 +93,31 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         // Counts classified helpers starting next to the nested call stack. Stops at the first
         // unclassified frame (for example List<T>.ForEach or a timer callback), which is the
         // code that completed the nested work and stays visible together with everything root-ward of it.
+        // Value-task-source continuations fold only when the whole span is helpers; a partial removal would break
+        // the runtime sequence that cleanup uses to group them with the remaining completion frames.
         private static int CountLeafwardHelpers(AsyncProfilerCallStackTransformState context,
             List<AsyncProfilerStitchedFrame> frames, int start, int count)
+        {
+            int helperCount = CountLeafwardHelpers(context, frames, start, count, allowValueTaskSourceContinuations: true);
+            return helperCount == count
+                ? helperCount
+                : CountLeafwardHelpers(context, frames, start, count, allowValueTaskSourceContinuations: false);
+        }
+
+        private static int CountLeafwardHelpers(AsyncProfilerCallStackTransformState context,
+            List<AsyncProfilerStitchedFrame> frames, int start, int count, bool allowValueTaskSourceContinuations)
         {
             int helperCount = 0;
             while (helperCount < count)
             {
                 AsyncProfilerStitchedFrame frame = frames[start + helperCount];
+                AsyncProfilerRuntimeSupport.RuntimeFrameKind runtimeKind = frame.SyncClassification.RuntimeKind;
+                bool isExcludedHelper =
+                    IsExcludedHandoffHelper(runtimeKind) ||
+                    (!allowValueTaskSourceContinuations &&
+                     runtimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.ValueTaskSourceContinuations);
                 bool isRecognizedHelper =
-                    (frame.SyncClassification.IsRecognized && !IsExcludedHandoffHelper(frame.SyncClassification.RuntimeKind)) ||
+                    (frame.SyncClassification.IsRecognized && !isExcludedHelper) ||
                     context.ClassifyBoundary(frame.CodeAddress).Kind != AsyncProfilerCallStackStitchBoundaryKind.None;
                 if (!isRecognizedHelper)
                 {
@@ -118,7 +134,6 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         // helper before it was classified, so neither counts as handoff machinery.
         private static bool IsExcludedHandoffHelper(AsyncProfilerRuntimeSupport.RuntimeFrameKind runtimeKind) =>
             runtimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.ValueTaskSourceAsTaskAdapter ||
-            runtimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.ValueTaskSourceContinuations ||
             runtimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.V2ContinuationGetResult;
     }
 }

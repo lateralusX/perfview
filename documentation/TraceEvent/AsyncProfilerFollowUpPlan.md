@@ -110,7 +110,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | F3 | Root resume hop policy | perfview | M | F1; F2 (minimal-mask part) | policy agreed (see F3) | Open |
 | F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | F5 | AsyncIteratorMethodBuilder.MoveNext as startup | perfview | XS | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| F6 | Segment-free V2 cascade fold | perfview | S | - | - | In progress |
+| F6 | Segment-free V2 cascade fold | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | F7 | V1 completion emitter follow-ups (A/B/C) | perfview | S | F2 (part B) | - | Open |
 | F8 | Completed V2 pair without CompleteMethod | perfview | M | F1 | yes (design) | Open |
 | F9 | Zero-IP V2 resume thunk projection | perfview | M | D2 (thunk classification) or does it itself | **yes (changes the initial-dispatch rule)** | Open |
@@ -419,6 +419,11 @@ ownership/layout guards. Default and structural views change only where stated. 
   - The inlined layout folds the same as the non-inlined `pooled-result` layout.
   - Negatives: a non-V1 caller, an application frame in between, and no V2 pair.
 - **Metric.** Visible pooled-box `ExecutionContextCallback` in machinery: V2 minimal-mask 19 drops to 0. Bare `SignalCompletion` under `ReadAsyncInternal` drops to 0.
+- **Reentrant handoff (follow-up).** `ValueTaskSourceContinuations` frames now fold in the reentrant handoff between a running V1
+  call stack and a nested V2 call stack, but only when the whole handoff span is helpers. A partial fold would break the runtime
+  sequence that cleanup uses to group them with the remaining completion frames (`SetResult` chain). V2 minimal-mask: 168 samples
+  lose only the bare `SignalCompletion`; cleanup `SignalCompletion` drops 189 -> 21 (the rest are unstitched resume samples, tracked
+  separately). `check_stacks.py` WRONG=0.
 
 ### F5 - `AsyncIteratorMethodBuilder.MoveNext` as V1 builder startup
 - **Status.** In progress (lateralusX/async-profiler-followup-plan): classifier + unit and integration tests done; capture validation pending.
