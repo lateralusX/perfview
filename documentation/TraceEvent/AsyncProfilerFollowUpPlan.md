@@ -422,8 +422,12 @@ ownership/layout guards. Default and structural views change only where stated. 
 - **Reentrant handoff (follow-up).** `ValueTaskSourceContinuations` frames now fold in the reentrant handoff between a running V1
   call stack and a nested V2 call stack, but only when the whole handoff span is helpers. A partial fold would break the runtime
   sequence that cleanup uses to group them with the remaining completion frames (`SetResult` chain). V2 minimal-mask: 168 samples
-  lose only the bare `SignalCompletion`; cleanup `SignalCompletion` drops 189 -> 21 (the rest are unstitched resume samples, tracked
-  separately). `check_stacks.py` WRONG=0.
+  lose only the bare `SignalCompletion`; cleanup `SignalCompletion` drops 189 -> 21. `check_stacks.py` WRONG=0.
+- **Remaining 21 (expected sync layout).** These samples are wrapper-free V2 resumes nested under a completing V1 waker
+  (`ReadAsyncInternal` -> `SignalCompletion`); the V2 frame 0 is zero-IP (N2). Stitching the enclosing V1 call stack was tried and
+  rejected: in climb and completion layouts that call stack is fully or mostly completed, so stitching replaced physical completion
+  frames with an empty logical stack (full mask: 350 of 373 changed samples lost named frames; v1 minimal-mask: 915 of 2410). The sync
+  layout keeps the completion evidence and is the correct presentation. Related: F11.
 
 ### F5 - `AsyncIteratorMethodBuilder.MoveNext` as V1 builder startup
 - **Status.** In progress (lateralusX/async-profiler-followup-plan): classifier + unit and integration tests done; capture validation pending.
