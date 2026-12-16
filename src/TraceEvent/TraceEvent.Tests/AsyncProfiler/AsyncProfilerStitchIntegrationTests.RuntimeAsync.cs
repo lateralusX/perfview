@@ -106,6 +106,30 @@ namespace TraceEventTests
                 new[] { handleNonSuccess, validateEnd, getResult }, resume).AssertProductionStitch();
         }
 
+        [Theory]
+        [InlineData("System.Runtime.CompilerServices.RuntimeAsyncTaskContinuation+TaskContinuationResume.ResumeTaskContinuation")]
+        [InlineData("System.Runtime.CompilerServices.AsyncHelpers+ValueTaskSourceContinuation+ValueTaskSourceContinuationResume.ResumeValueTaskSourceContinuation")]
+        public void RuntimeAsync_ResumeHelperSampledUnderWrapper_IsNotCountedAsAdjacencyMismatch(string resumeHelper)
+        {
+            Frame resume = Frame.CoreLib(resumeHelper, "ResumeHelper");
+            Frame[] tail = { Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+            var scenario = new StitchScenario
+            {
+                Sync = new[] { resume, Frame.V2Wrapper(0), Frame.V2InstrumentedDispatch, Frame.V2Dispatch }
+                    .Concat(tail).ToArray(),
+                Async = new[] { Frame.App("Scenario.CurrentAsync"), Frame.App("Scenario.ParentAsync") },
+                ExpectedStitched = new[] { resume, Frame.App("Scenario.ParentAsync") }.Concat(tail).ToArray(),
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 2,
+                    V2ResumeHelperSampled = 2,
+                    V2InfrastructureFramesCollapsed = 4,
+                },
+            };
+
+            scenario.AssertProductionStitch();
+        }
+
         [Fact]
         public void RuntimeAsync_InitialDispatch_ResultCheckWithoutContinuationGetResult_IsNotFolded()
         {

@@ -104,7 +104,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | U2 | Post-unload placeholder module shadows CoreLib | perfview TraceLog | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | D1 | Detect missing session start | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| D2 | Diagnostic counter quality | perfview | S | - | - | Open |
+| D2 | Diagnostic counter quality | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | F1 | Completion-relay classification | perfview | M | - | - | Open |
 | F2 | V1 completion proof without CompleteMethod | perfview | M | - | - | Open |
 | F3 | Root resume hop policy | perfview | M | F1; F2 (minimal-mask part) | policy agreed (see F3) | Open |
@@ -298,6 +298,12 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
   - Do not change output stacks.
 - **Coordination.** F9 needs the same resume-stub classification. Whichever WI lands first adds it; the other reuses it.
 - **Validation.** On an optimized ETW V2 capture, `BoundariesNotFound` drops from ~1753 to near the real-miss count. Output stacks are byte-identical.
+- **Status.** New counters `BoundariesNotFoundShortPhysicalStack` (missing boundary with a physical stack of at most one frame) and
+  `V2ResumeHelperSampled` (adjacency check where the frame leaf-ward of the V2 wrapper is a CoreLib resume helper). Those cases are no longer
+  counted in `BoundariesNotFound` / `AdjacencyMismatches`. Counters are diagnostics only; output stacks are unchanged. Deviations: the resume
+  helper is recognized by a name predicate (`AsyncProfilerRuntimeSupport.IsV2ResumeHelper`), not a new frame kind (F9 may add one); open-at-end
+  call stacks are already counted by `UnterminatedCallStacksRejected`, so no new counter. Tests:
+  `RuntimeAsync_ResumeHelperSampledUnderWrapper_IsNotCountedAsAdjacencyMismatch`, `V1_UnmatchedCurrentWithoutBoundary_DoesNotInventADispatchTarget`.
 
 ---
 

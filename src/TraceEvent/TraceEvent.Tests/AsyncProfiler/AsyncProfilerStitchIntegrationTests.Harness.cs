@@ -1779,9 +1779,11 @@ namespace TraceEventTests
         {
             public int SegmentsProcessed { get; set; }
             public int BoundariesNotFound { get; set; }
+            public int BoundariesNotFoundShortPhysicalStack { get; set; }
             public int IncompleteAsyncRootsNormalized { get; set; }
             public int V2TruncatedSuffixFallbackUsed { get; set; }
             public int AdjacencyMismatches { get; set; }
+            public int V2ResumeHelperSampled { get; set; }
             public int V2InfrastructureFramesCollapsed { get; set; }
             public int V1InfrastructureFramesCollapsed { get; set; }
             public int V1SynchronousMoveNextFramesNormalized { get; set; }
@@ -1804,9 +1806,11 @@ namespace TraceEventTests
             {
                 Xunit.Assert.Equal(SegmentsProcessed, actual.SegmentsProcessed);
                 Xunit.Assert.Equal(BoundariesNotFound, actual.BoundariesNotFound);
+                Xunit.Assert.Equal(BoundariesNotFoundShortPhysicalStack, actual.BoundariesNotFoundShortPhysicalStack);
                 Xunit.Assert.Equal(IncompleteAsyncRootsNormalized, actual.IncompleteAsyncRootsNormalized);
                 Xunit.Assert.Equal(V2TruncatedSuffixFallbackUsed, actual.V2TruncatedSuffixFallbackUsed);
                 Xunit.Assert.Equal(AdjacencyMismatches, actual.AdjacencyMismatches);
+                Xunit.Assert.Equal(V2ResumeHelperSampled, actual.V2ResumeHelperSampled);
                 Xunit.Assert.Equal(V2InfrastructureFramesCollapsed, actual.V2InfrastructureFramesCollapsed);
                 Xunit.Assert.Equal(V1InfrastructureFramesCollapsed, actual.V1InfrastructureFramesCollapsed);
                 Xunit.Assert.Equal(V1SynchronousMoveNextFramesNormalized, actual.V1SynchronousMoveNextFramesNormalized);

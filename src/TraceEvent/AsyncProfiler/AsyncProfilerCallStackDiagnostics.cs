@@ -18,12 +18,23 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         public int SegmentsProcessed;
 
         /// <summary>Segments whose expected sync-stack dispatch boundary was not found. Stitching may recover a unique
-        /// physical alignment; otherwise stitching degrades conservatively.</summary>
+        /// physical alignment; otherwise stitching degrades conservatively. Excludes
+        /// <see cref="BoundariesNotFoundShortPhysicalStack"/>.</summary>
         public int BoundariesNotFound;
 
+        /// <summary>Segments whose dispatch boundary was not found because the physical stack has at most one frame,
+        /// so it was truncated before any caller could be captured. Handled like <see cref="BoundariesNotFound"/>.</summary>
+        public int BoundariesNotFoundShortPhysicalStack;
+
         /// <summary>V2 segments whose resolved current method did not match the resolved sync frame immediately
-        /// before the boundary, skipping a recognized resume stub when present.</summary>
+        /// before the boundary, skipping a recognized resume stub when present. Excludes
+        /// <see cref="V2ResumeHelperSampled"/>.</summary>
         public int AdjacencyMismatches;
+
+        /// <summary>V2 segments whose sync frame immediately before the boundary is a CoreLib task or value-task-source
+        /// resume helper, so the sample is still in the helper before the application body runs. Handled like
+        /// <see cref="AdjacencyMismatches"/>.</summary>
+        public int V2ResumeHelperSampled;
 
         /// <summary>Call stacks still open at trace end that were excluded from a sample because the physical stack
         /// did not verify them. Their end events can be missing, so a later unrelated sample can still see them as
@@ -158,7 +169,9 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             SegmentsProcessed = 0;
             BoundariesNotFound = 0;
+            BoundariesNotFoundShortPhysicalStack = 0;
             AdjacencyMismatches = 0;
+            V2ResumeHelperSampled = 0;
             UnterminatedCallStacksRejected = 0;
             V2WrapperFallbackUsed = 0;
             V1InlineFallbackUsed = 0;
@@ -189,7 +202,9 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             target.SegmentsProcessed += SegmentsProcessed;
             target.BoundariesNotFound += BoundariesNotFound;
+            target.BoundariesNotFoundShortPhysicalStack += BoundariesNotFoundShortPhysicalStack;
             target.AdjacencyMismatches += AdjacencyMismatches;
+            target.V2ResumeHelperSampled += V2ResumeHelperSampled;
             target.UnterminatedCallStacksRejected += UnterminatedCallStacksRejected;
             target.V2WrapperFallbackUsed += V2WrapperFallbackUsed;
             target.V1InlineFallbackUsed += V1InlineFallbackUsed;

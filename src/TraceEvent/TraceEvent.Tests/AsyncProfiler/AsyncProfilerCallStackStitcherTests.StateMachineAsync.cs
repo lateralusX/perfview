@@ -376,7 +376,8 @@ namespace TraceEventTests
             Assert.Equal(new[] { Scenario.CA(40), Scenario.CA(501) },
                 result.Frames.Select(frame => frame.CodeAddress));
             Assert.DoesNotContain(result.Frames, frame => frame.Origin == AsyncProfilerStitchedFrameOrigin.AsyncDispatchTarget);
-            Assert.Equal(1, result.Diagnostics.BoundariesNotFound);
+            Assert.Equal(0, result.Diagnostics.BoundariesNotFound);
+            Assert.Equal(1, result.Diagnostics.BoundariesNotFoundShortPhysicalStack);
         }
 
         [Fact]

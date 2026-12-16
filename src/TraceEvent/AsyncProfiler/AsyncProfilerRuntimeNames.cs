@@ -202,6 +202,9 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             public const string ValueTaskSourceContinuationType =
                 CompilerServicesNamespace + "AsyncHelpers+ValueTaskSourceContinuation";
+            public const string ValueTaskSourceContinuationResumeType =
+                ValueTaskSourceContinuationType + "+ValueTaskSourceContinuationResume";
+            public const string ResumeValueTaskSourceContinuation = "ResumeValueTaskSourceContinuation";
             public const string GetResult = "GetResult";
 
             // The V2 task that owns the dispatch loop (InstrumentedDispatchContinuations/DispatchContinuations).

@@ -211,6 +211,25 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             return Math.Max(path.LastIndexOf('\\'), path.LastIndexOf('/'));
         }
 
+        /// <summary>
+        /// Recognizes the CoreLib V2 task and value-task-source resume helpers that start a continuation chain.
+        /// Diagnostics only; frame classification is unchanged.
+        /// </summary>
+        /// <param name="frameName">The full method name, normalized for matching.</param>
+        internal virtual bool IsV2ResumeHelper(string frameName)
+        {
+            if (string.IsNullOrEmpty(frameName))
+            {
+                return false;
+            }
+
+            string method = GetBareMethodName(frameName);
+            return (method == RuntimeNames.RuntimeAsyncTaskContinuation.ResumeTaskContinuation &&
+                    IsMethodOnType(frameName, RuntimeNames.RuntimeAsyncTaskContinuation.ResumeType, method)) ||
+                (method == RuntimeNames.AsyncHelpers.ResumeValueTaskSourceContinuation &&
+                    IsMethodOnType(frameName, RuntimeNames.AsyncHelpers.ValueTaskSourceContinuationResumeType, method));
+        }
+
         /// <summary>Classifies generated async methods and runtime helpers, keeping specialized helper roles.</summary>
         /// <param name="frameName">The full method name, normalized for matching.</param>
         /// <param name="isHostModule">True when the method belongs to the captured CoreLib.</param>

@@ -211,9 +211,9 @@ namespace TraceEventBenchmarks
             AsyncProfilerCallStackDiagnostics diagnostics = stitchedComputer.AsyncProfilerCallStackDiagnostics;
             Require(diagnostics.SegmentsProcessed == MatchedSampleCount,
                 $"Expected {MatchedSampleCount} matched samples, found {diagnostics.SegmentsProcessed}.");
-            Require(diagnostics.BoundariesNotFound == 0,
+            Require(diagnostics.BoundariesNotFound == 0 && diagnostics.BoundariesNotFoundShortPhysicalStack == 0,
                 "A generated CPU sample did not contain the expected V2 continuation wrapper.");
-            Require(diagnostics.AdjacencyMismatches == 0,
+            Require(diagnostics.AdjacencyMismatches == 0 && diagnostics.V2ResumeHelperSampled == 0,
                 "A generated CPU sample did not align with the expected current async method.");
             Require(diagnostics.V2SyncLayoutUsed == 0,
                 "A matched generated CPU sample unexpectedly used the synchronous layout.");

@@ -651,7 +651,15 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             if (!match.BoundaryFound)
             {
                 context.State.HasConsistentPhysicalAlignment = false;
-                context.Diagnostics.BoundariesNotFound++;
+                if (sync.Count <= 1)
+                {
+                    context.Diagnostics.BoundariesNotFoundShortPhysicalStack++;
+                }
+                else
+                {
+                    context.Diagnostics.BoundariesNotFound++;
+                }
+
                 if (context.Diagnostics.CanRetainMessage)
                 {
                     context.Diagnostics.Note(
@@ -734,9 +742,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 match.CurrentSyncPosition = match.IsV1
                     ? FindCurrentSyncFrame(match.Frames, match.CompletedFrameCount, sync, match.SyncStart, match.SyncEnd,
                         context.MethodOf, match.BoundaryFound || match.RecoveredSyncEnd >= 0)
-                    : FindCurrentV2SyncFrame(match.Frames, match.CompletedFrameCount, sync, match.SyncStart, match.BoundaryPosition,
-                        context.MethodOf, match.BoundaryFound, context.Diagnostics, context.State,
-                        out match.CurrentMethodMismatch);
+                    : FindCurrentV2SyncFrame(in context, match.Frames, match.CompletedFrameCount, match.SyncStart,
+                        match.BoundaryPosition, match.BoundaryFound, out match.CurrentMethodMismatch);
             }
 
             // Completion counts cannot identify the current occurrence of a repeated V1 method.
@@ -1097,6 +1104,12 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
             public AsyncProfilerRuntimeSupport GetRuntimeSupport(CodeAddressIndex codeAddress) =>
                 RuntimeSupportResolver == null ? RuntimeSupport : RuntimeSupportResolver(codeAddress);
+
+            /// <summary>True when the frame is a V2 resume helper; false without a trace to resolve its name.</summary>
+            public bool IsV2ResumeHelper(CodeAddressIndex codeAddress) =>
+                TraceLog != null && codeAddress != CodeAddressIndex.Invalid &&
+                GetRuntimeSupport(codeAddress).IsV2ResumeHelper(
+                    AsyncProfilerMethodNames.NormalizeMethodName(TraceLog.CodeAddresses[codeAddress].FullMethodName));
 
             public void AddSyncFrames(int start, int end, AsyncProfilerCallStack callStack)
             {
@@ -2238,12 +2251,11 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         private static bool IsResolvedSyncFrame(AsyncProfilerStitchSyncFrame frame) =>
             frame.CodeAddress != CodeAddressIndex.Invalid && frame.Method != MethodIndex.Invalid;
 
-        private static int FindCurrentV2SyncFrame(AsyncProfilerCallStackFrames frames, int completed,
-            IReadOnlyList<AsyncProfilerStitchSyncFrame> sync, int pSync, int boundaryPos,
-            Func<CodeAddressIndex, MethodIndex> methodOf, bool boundaryFound,
-            AsyncProfilerCallStackDiagnostics diagnostics, AsyncProfilerCallStackStitchingState stitchingState,
-            out bool currentMethodMismatch)
+        private static int FindCurrentV2SyncFrame(in StitchContext context, AsyncProfilerCallStackFrames frames, int completed,
+            int pSync, int boundaryPos, bool boundaryFound, out bool currentMethodMismatch)
         {
+            IReadOnlyList<AsyncProfilerStitchSyncFrame> sync = context.Sync;
+            AsyncProfilerCallStackDiagnostics diagnostics = context.Diagnostics;
             currentMethodMismatch = false;
             int currentSyncPos = GetV2CurrentSyncCandidateIndex(sync, pSync, boundaryPos);
             if (currentSyncPos < pSync || completed < 0 || completed >= frames.FrameCount)
@@ -2251,19 +2263,30 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return -1;
             }
 
-            MethodIndex expected = methodOf(frames.CodeAddressAt(completed));
+            MethodIndex expected = context.MethodOf(frames.CodeAddressAt(completed));
             MethodIndex actual = sync[currentSyncPos].Method;
             if (boundaryFound &&
                 expected != MethodIndex.Invalid && actual != MethodIndex.Invalid && expected != actual)
             {
                 currentMethodMismatch = true;
-                stitchingState.HasConsistentPhysicalAlignment = false;
-                diagnostics.AdjacencyMismatches++;
+                context.State.HasConsistentPhysicalAlignment = false;
+                bool resumeHelper = context.IsV2ResumeHelper(sync[currentSyncPos].CodeAddress);
+                if (resumeHelper)
+                {
+                    diagnostics.V2ResumeHelperSampled++;
+                }
+                else
+                {
+                    diagnostics.AdjacencyMismatches++;
+                }
+
                 if (diagnostics.CanRetainMessage)
                 {
-                    diagnostics.Note(
-                        $"V2 current async method (segment frame {completed}) did not match the sync frame " +
-                        $"leaf-ward of the boundary and any recognized resume stub (frame {currentSyncPos}).");
+                    diagnostics.Note(resumeHelper
+                        ? $"V2 current async method (segment frame {completed}) is not yet running; the sync frame " +
+                          $"leaf-ward of the boundary is a resume helper (frame {currentSyncPos})."
+                        : $"V2 current async method (segment frame {completed}) did not match the sync frame " +
+                          $"leaf-ward of the boundary and any recognized resume stub (frame {currentSyncPos}).");
                 }
                 else
                 {

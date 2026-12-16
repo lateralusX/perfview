@@ -71,7 +71,9 @@ namespace TraceEventBenchmarks
             int expectedMissingBoundaries = Scenario == AsyncProfilerStitchBenchmarkScenario.BoundaryNotFound ? 1 : 0;
             if (_output.Count == 0 || _diagnostics.SegmentsProcessed != _segments.Count ||
                 _diagnostics.BoundariesNotFound != expectedMissingBoundaries ||
-                _diagnostics.AdjacencyMismatches != 0 || _diagnostics.V1CompletionAlignmentAmbiguous != 0)
+                _diagnostics.BoundariesNotFoundShortPhysicalStack != 0 ||
+                _diagnostics.AdjacencyMismatches != 0 || _diagnostics.V2ResumeHelperSampled != 0 ||
+                _diagnostics.V1CompletionAlignmentAmbiguous != 0)
             {
                 throw new InvalidOperationException("The stitcher benchmark did not exercise the expected reconstruction path.");
             }
