@@ -40,6 +40,38 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             CollapseV2CompletedTaskContinuationHops(context);
         }
 
+        /// <summary>
+        /// Folds a sample that no async call stack covers when it runs runtime code in a dispatch whose completed V2
+        /// tasks ran their continuations: the sampled dispatch pair, every frame leafward of it and the completed
+        /// dispatch handoffs rootward of it become one <c>[Async infrastructure frames]</c> marker.
+        /// </summary>
+        /// <returns>False, leaving the frames unchanged, unless a pair and at least one handoff are verified.</returns>
+        internal static bool FoldSegmentFreeV2Cascade(AsyncProfilerCallStackTransformState context)
+        {
+            List<AsyncProfilerStitchedFrame> frames = context.Frames;
+            int anchor = 1;
+            while (anchor + 1 < frames.Count && !IsUnownedV2DispatchPairEnd(context, anchor))
+            {
+                anchor++;
+            }
+
+            // Application or foreign frames leafward of the pair keep the whole sample physical.
+            if (anchor + 1 >= frames.Count || !HasSameMachineryOwner(context, 0, anchor + 1))
+            {
+                return false;
+            }
+
+            int count = frames.Count;
+            RemoveV2CompletedDispatchHandoffs(context, anchor);
+            if (frames.Count == count)
+            {
+                return false;
+            }
+
+            context.Diagnostics.AsyncInfrastructureFramesCollapsed += CollapseMachinerySpan(frames, 0, anchor + 1);
+            return true;
+        }
+
         #region private
 
         /// <summary>

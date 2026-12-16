@@ -110,7 +110,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | F3 | Root resume hop policy | perfview | M | F1; F2 (minimal-mask part) | policy agreed (see F3) | Open |
 | F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | F5 | AsyncIteratorMethodBuilder.MoveNext as startup | perfview | XS | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| F6 | Segment-free V2 cascade fold | perfview | S | - | - | Open |
+| F6 | Segment-free V2 cascade fold | perfview | S | - | - | In progress |
 | F7 | V1 completion emitter follow-ups (A/B/C) | perfview | S | F2 (part B) | - | Open |
 | F8 | Completed V2 pair without CompleteMethod | perfview | M | F1 | yes (design) | Open |
 | F9 | Zero-IP V2 resume thunk projection | perfview | M | D2 (thunk classification) or does it itself | **yes (changes the initial-dispatch rule)** | Open |
@@ -438,6 +438,14 @@ ownership/layout guards. Default and structural views change only where stated. 
   Raw and default views keep the verbatim rule. First split the ~4971 visible `InstrumentedDispatchContinuations` minimal-mask samples
   into segment-free and with-segment cases, and report both numbers.
 - **Tests.** Segment-free normal, faulted, and `Scenarios.Burn`-leaf variants. The Burn leaf must stay unfolded.
+- **Status.** `TryGetCallStack` now calls `TryFoldSegmentFreeV2Cascade` when cleanup is on and no usable segment exists. It stitches the
+  sync frames verbatim, then `AsyncProfilerInfrastructureCleanupTransformPass.FoldSegmentFreeV2Cascade` folds the first unowned V2 dispatch
+  pair, every frame leaf-ward of it, and the completed dispatch handoffs root-ward of it into one `[Async infrastructure frames]` marker.
+  No other transform runs. If no pair plus handoff is verified, the physical stack is used unchanged. Deviations: the segment-free vs
+  with-segment measurement was skipped (user decision). Every frame leaf-ward of the pair must share the pair's runtime owner, so an
+  application leaf (Burn) keeps the sample physical; a native or kernel leaf (for example under `Stopwatch.GetTimestamp`) also stays physical.
+  Tests: `RuntimeAsync_SegmentFreeCompletedCascade_IsFoldedIntoDispatchMarker` (normal, faulted; default view verbatim),
+  `RuntimeAsync_SegmentFreeCompletedCascadeUnderApplicationLeaf_IsNotFolded`.
 
 ### F7 - V1 completion emitter follow-ups (A/B/C)
 - **A (~125 samples).** Leaf `CompleteAsyncContext.Complete -> AsyncStateMachineDispatcherInfo.SuspendOrCompleteContext ->

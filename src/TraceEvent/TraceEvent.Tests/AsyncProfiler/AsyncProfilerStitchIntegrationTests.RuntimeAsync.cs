@@ -401,6 +401,70 @@ namespace TraceEventTests
             }.AssertProductionStitch();
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RuntimeAsync_SegmentFreeCompletedCascade_IsFoldedIntoDispatchMarker(bool faulted)
+        {
+            // No async call stack covers the sample (the index window starts after it), so only the completed
+            // V2 dispatch cascade below the sampled runtime dispatch folds; the default view stays physical.
+            Frame leaf = faulted
+                ? Frame.CoreLib(
+                    "System.Runtime.CompilerServices.AsyncHelpers+RuntimeAsyncTask`1[System.Threading.Tasks.VoidTaskResult]." +
+                        "UnwindToPossibleHandler(class System.Runtime.CompilerServices.Continuation,class System.Exception)",
+                    "UnwindToPossibleHandler")
+                : Frame.CoreLib(
+                    "System.Runtime.CompilerServices.AsyncProfiler+CompleteAsyncContext.Complete(value class Info&)",
+                    "CompleteAsyncContext.Complete");
+            Frame[] head = { leaf, Frame.V2InstrumentedDispatch, Frame.V2Dispatch };
+            Frame[] handoffs = faulted
+                ? CompletedV2DispatchHandoff("System.Threading.Tasks.Task.TrySetException(class System.Object)", "Outer")
+                    .Concat(CompletedV2DispatchHandoff("System.Threading.Tasks.Task.TrySetCanceled(value class System.Threading.CancellationToken)", "Root")).ToArray()
+                : CompletedV2DispatchHandoff("System.Threading.Tasks.Task`1[System.Int64].TrySetResult(!0)", "Outer")
+                    .Concat(CompletedV2DispatchHandoff(null, "Root")).ToArray();
+            Frame[] root = { Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+            Frame[] sync = head.Concat(handoffs).Concat(root).ToArray();
+            new StitchScenario
+            {
+                Sync = sync,
+                Async = new[] { Frame.App("Scenario.Level2Async"), Frame.App("Program.Main") },
+                AsyncStartQpc = 100_030,
+                AsyncEndQpc = 100_040,
+                EnableInfrastructureCleanup = true,
+                VerifySampleWeights = true,
+                ConfigureTraceLog = log => ConfigureCapturedRuntime(log, "12.0.0"),
+                ExpectedStitched = new[] { leaf.DispatcherFrames() }.Concat(root).ToArray(),
+                ExpectedWithoutInfrastructureCleanup = sync,
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    AsyncInfrastructureFramesCollapsed = (head.Length - 1 + handoffs.Length) * 2,
+                },
+            }.AssertProductionStitch();
+        }
+
+        [Fact]
+        public void RuntimeAsync_SegmentFreeCompletedCascadeUnderApplicationLeaf_IsNotFolded()
+        {
+            // Application work in the sampled dispatch is not runtime plumbing, so the whole sample stays physical.
+            Frame burn = Frame.App("Scenario.Burn");
+            Frame[] handoffs = CompletedV2DispatchHandoff("System.Threading.Tasks.Task`1[System.Int64].TrySetResult(!0)", "Outer");
+            Frame[] sync = new[] { burn, Frame.V2InstrumentedDispatch, Frame.V2Dispatch }
+                .Concat(handoffs).Concat(new[] { Frame.ThreadPoolDispatch, Frame.WorkerThreadStart }).ToArray();
+            new StitchScenario
+            {
+                Sync = sync,
+                Async = new[] { Frame.App("Scenario.Level2Async"), Frame.App("Program.Main") },
+                AsyncStartQpc = 100_030,
+                AsyncEndQpc = 100_040,
+                EnableInfrastructureCleanup = true,
+                VerifySampleWeights = true,
+                ConfigureTraceLog = log => ConfigureCapturedRuntime(log, "12.0.0"),
+                ExpectedStitched = sync,
+                ExpectedWithoutInfrastructureCleanup = sync,
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation(),
+            }.AssertProductionStitch();
+        }
+
         [Fact]
         public void RuntimeAsync_TaskContinuationHopWithoutCompleter_IsNotFolded()
         {

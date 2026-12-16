@@ -105,7 +105,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
             if (!AsyncProfilerCallStackStitcher.HasUsableSegments(m_segments))
             {
-                return false;
+                return m_transforms.EnableInfrastructureCleanup &&
+                    TryFoldSegmentFreeV2Cascade(callStackIndex, timestampQpc, thread, root, out stitchedStack, data);
             }
 
             CallStackIndex physicalRoot = MaterializeSyncLeafToRoot(callStackIndex);
@@ -275,6 +276,74 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             m_boxedStateMachineMethods = new Dictionary<CodeAddressIndex, MethodIndex>();
             m_logicalSyncFrameByCodeAddress = new Dictionary<CodeAddressIndex, StackSourceFrameIndex>();
             m_frameByIdentity = new Dictionary<CallStackSourceFrameIdentity, StackSourceFrameIndex>();
+        }
+
+        /// <summary>
+        /// For a sample that no async call stack covers, folds only a completed V2 dispatch cascade below the sampled
+        /// dispatch pair. Returns false, keeping the physical stack verbatim, when nothing folds.
+        /// </summary>
+        private bool TryFoldSegmentFreeV2Cascade(
+            CallStackIndex callStackIndex,
+            long timestampQpc,
+            TraceThread thread,
+            StackSourceCallStackIndex root,
+            out StackSourceCallStackIndex stitchedStack,
+            TraceEvent data)
+        {
+            stitchedStack = StackSourceCallStackIndex.Invalid;
+            ProcessIndex processIndex = thread.Process.ProcessIndex;
+            m_segments.Clear();
+            CallStackIndex physicalRoot = MaterializeSyncLeafToRoot(callStackIndex);
+            AsyncProfilerRuntimeSupport runtimeSupport = m_runtimeResolver.ResolveProcessSupport(processIndex);
+
+            m_sampleDiagnostics.MessageLimit = m_diagnostics.RemainingMessageCapacity;
+            AsyncProfilerCallStackStitcher.StitchInto(
+                m_syncFrames,
+                m_segments,
+                timestampQpc,
+                m_classify,
+                m_methodCompletionObserved,
+                processIndex,
+                m_methodOf,
+                TraceSteps,
+                m_stitchedFrames,
+                m_sampleDiagnostics,
+                m_stitchingState,
+                null,
+                m_runtimeSupportResolver,
+                runtimeSupport,
+                m_eventLog,
+                m_index,
+                m_runtimeResolver);
+
+            var transformContext = new AsyncProfilerCallStackTransformState(
+                m_eventLog,
+                m_segments,
+                timestampQpc,
+                m_classify,
+                m_stitchingState,
+                m_sampleDiagnostics,
+                m_stitchedFrames,
+                m_runtimeSupportResolver,
+                runtimeSupport,
+                m_runtimeResolver,
+                null,
+                methodOf: m_methodOf,
+                isCapturedV1Method: m_isCapturedV1Method);
+
+            if (!AsyncProfilerInfrastructureCleanupTransformPass.FoldSegmentFreeV2Cascade(transformContext))
+            {
+                return false;
+            }
+
+            m_sampleDiagnostics.AddTo(m_diagnostics);
+            if (data != null)
+            {
+                root = m_rootFactory(data, thread);
+            }
+
+            stitchedStack = InternStitchedStack(root, processIndex, physicalRoot);
+            return true;
         }
 
         private CallStackIndex MaterializeSyncLeafToRoot(CallStackIndex callStackIndex)
