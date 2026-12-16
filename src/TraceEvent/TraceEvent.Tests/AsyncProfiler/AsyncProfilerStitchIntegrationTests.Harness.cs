@@ -431,6 +431,7 @@ namespace TraceEventTests
             public bool AddForeignProcessActiveSegment { get; set; }
             public bool IncludeCoreLibUnloadRundown { get; set; }
             public Frame CoreLibMethodBeforeUnload { get; set; }
+            public bool CoreLibRundownUsesNewModuleId { get; set; }
             public byte ContinuationIndexBase { get; set; }
             public int[] AsyncStates { get; set; }
             public int MethodCompletions { get; set; }
@@ -1181,18 +1182,21 @@ namespace TraceEventTests
                     {
                         Frame[] coreLib = InputFrames().Where(frame =>
                             frame.ModuleName == AsyncProfilerRuntimeSupport.HostModuleName).ToArray();
+                        ulong rundownModuleId = CoreLibRundownUsesNewModuleId ? CoreLibRundownModuleId : CoreLibModuleId;
                         foreach (Frame frame in coreLib.Where(ResolvedBeforeCoreLibUnload))
                         {
                             w.WriteEventBlob(EventOptions(10, ++sequence, StartQpc + 60),
-                                p => WriteCoreLibMethod(p, frame, addresses[frame.Key]));
+                                p => WriteCoreLibMethod(p, frame, addresses[frame.Key], CoreLibModuleId));
                         }
-                        w.WriteEventBlob(EventOptions(11, ++sequence, StartQpc + 61), WriteCoreLibModule);
+                        w.WriteEventBlob(EventOptions(11, ++sequence, StartQpc + 61),
+                            p => WriteCoreLibModule(p, CoreLibModuleId));
                         foreach (Frame frame in coreLib.Where(frame => !ResolvedBeforeCoreLibUnload(frame)))
                         {
                             w.WriteEventBlob(EventOptions(12, ++sequence, StartQpc + 62),
-                                p => WriteCoreLibMethod(p, frame, addresses[frame.Key]));
+                                p => WriteCoreLibMethod(p, frame, addresses[frame.Key], rundownModuleId));
                         }
-                        w.WriteEventBlob(EventOptions(13, ++sequence, StartQpc + 63), WriteCoreLibModule);
+                        w.WriteEventBlob(EventOptions(13, ++sequence, StartQpc + 63),
+                            p => WriteCoreLibModule(p, rundownModuleId));
                     }
                 });
                 writer.WriteEndBlock();
@@ -1203,13 +1207,13 @@ namespace TraceEventTests
                 frame == CoreLibMethodBeforeUnload || frame.Kind == FrameKind.V2Wrapper || frame == Frame.ThreadPoolDispatch ||
                 frame.SymbolName == "System.Threading.Tasks.Task.RunContinuations";
 
-            private static void WriteCoreLibMethod(BinaryWriter writer, Frame frame, ulong address)
+            private static void WriteCoreLibMethod(BinaryWriter writer, Frame frame, ulong address, ulong moduleId)
             {
                 int signature = frame.SymbolName.IndexOf('(');
                 int methodEnd = signature < 0 ? frame.SymbolName.Length : signature;
                 int typeEnd = frame.SymbolName.LastIndexOf('.', methodEnd - 1);
                 writer.Write(address);
-                writer.Write(0xcafeUL); // ModuleID is shared by unload and rundown.
+                writer.Write(moduleId);
                 writer.Write(address);
                 writer.Write(0x20);
                 writer.Write(0x06000000 | (int)(address >> 5));
@@ -1221,9 +1225,9 @@ namespace TraceEventTests
                 writer.Write(0L);
             }
 
-            private static void WriteCoreLibModule(BinaryWriter writer)
+            private static void WriteCoreLibModule(BinaryWriter writer, ulong moduleId)
             {
-                writer.Write(0xcafeUL);
+                writer.Write(moduleId);
                 writer.Write(0xbabeUL);
                 writer.Write(0);
                 writer.Write(0);
@@ -1598,6 +1602,8 @@ namespace TraceEventTests
             private const int OsThreadId = 5000;
             private const long ThreadStreamIndex = 7;
             private const long ForeignThreadStreamIndex = 8;
+            private const ulong CoreLibModuleId = 0xcafe;
+            private const ulong CoreLibRundownModuleId = 0xcaff;
             private const long StartQpc = 100_000;
             private const long SampleQpc = StartQpc + 25;
             private Dictionary<string, ulong> _addresses;

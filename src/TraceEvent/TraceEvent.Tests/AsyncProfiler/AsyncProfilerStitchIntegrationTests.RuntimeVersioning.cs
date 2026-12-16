@@ -380,10 +380,32 @@ namespace TraceEventTests
         }
 
         [Fact]
+        public void CoreLibUnloadRundown_ReusesTheUnloadedModuleAndCollapsesTheBridge()
+        {
+            StitchScenario scenario = CreateRuntimeResumptionBridgeScenario(AsyncCallstackKind.RuntimeAsync);
+            scenario.IncludeCoreLibUnloadRundown = true;
+            scenario.EnableNormalization = false;
+            scenario.ExpectedWithoutNormalization = scenario.ExpectedWithoutInfrastructureCleanup;
+            scenario.ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+            {
+                SegmentsProcessed = 2,
+                V2InfrastructureFramesCollapsed = 4,
+                AsyncInfrastructureFramesCollapsed = 10,
+                RuntimeResumptionBridgeFramesCollapsed = 10,
+            };
+            scenario.ConfigureTraceLog = log =>
+            {
+                Assert.Single(log.ModuleFiles, module => module.Name == AsyncProfilerRuntimeSupport.HostModuleName);
+            };
+            scenario.AssertProductionStitch();
+        }
+
+        [Fact]
         public void CoreLibUnloadRundownAliases_CollapseStructuralInfrastructureAndResumptionBridge()
         {
             StitchScenario scenario = CreateRuntimeResumptionBridgeScenario(AsyncCallstackKind.RuntimeAsync);
             scenario.IncludeCoreLibUnloadRundown = true;
+            scenario.CoreLibRundownUsesNewModuleId = true;
             scenario.EnableNormalization = false;
             scenario.ExpectedWithoutNormalization = scenario.ExpectedWithoutInfrastructureCleanup;
             scenario.ExpectedDiagnostics = new CallStackDiagnosticsExpectation
@@ -418,6 +440,7 @@ namespace TraceEventTests
         {
             StitchScenario scenario = CreateRuntimeResumptionBridgeScenario(AsyncCallstackKind.RuntimeAsync);
             scenario.IncludeCoreLibUnloadRundown = true;
+            scenario.CoreLibRundownUsesNewModuleId = true;
             scenario.EnableNormalization = false;
             scenario.ExpectedStitched = scenario.ExpectedWithoutInfrastructureCleanup.Take(3)
                 .Concat(new[] { Frame.V2InstrumentedDispatch, Frame.V2Dispatch })
@@ -468,6 +491,7 @@ namespace TraceEventTests
                 Sync = sync,
                 Async = new[] { target },
                 IncludeCoreLibUnloadRundown = true,
+                CoreLibRundownUsesNewModuleId = true,
                 CoreLibMethodBeforeUnload = Frame.V2InstrumentedDispatch,
                 MethodCompletions = 1,
                 MethodCompletionQpc = 100_030,
