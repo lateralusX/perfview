@@ -17,7 +17,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
     /// Supports V1 and V2. The enclosing method must be physically running; the nested
     /// call stack must have a verified running method or dispatch target.
     /// Only removes physical frames from the enclosing call stack that resolve to one runtime.
-    /// Removal starts next to the nested call stack and stops at the first unclassified frame.
+    /// Removal starts next to the nested call stack and stops at the first unclassified frame outside a verified
+    /// Task completion run.
     /// Logical frames and captured states remain unchanged.
     /// </remarks>
     internal sealed class AsyncProfilerReentrantHandoffTransformPass
@@ -90,7 +91,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             }
         }
 
-        // Counts classified helpers starting next to the nested call stack. Stops at the first
+        // Counts classified helpers starting next to the nested call stack. A whole Task completion run
+        // (RunContinuations, Task-internal stages, completion step) counts as helpers. Otherwise counting stops at the first
         // unclassified frame (for example List<T>.ForEach or a timer callback), which is the
         // code that completed the nested work and stays visible together with everything root-ward of it.
         // Value-task-source continuations fold only when the whole span is helpers; a partial removal would break
@@ -112,6 +114,19 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             {
                 AsyncProfilerStitchedFrame frame = frames[start + helperCount];
                 AsyncProfilerRuntimeSupport.RuntimeFrameKind runtimeKind = frame.SyncClassification.RuntimeKind;
+
+                // Unoptimized code leaves Task-internal stages between RunContinuations and its completion step.
+                if (runtimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.TaskContinuations)
+                {
+                    AsyncProfilerRuntimeSequenceMatch completion = context.MatchRuntimeSequence(
+                        AsyncProfilerRuntimeSequenceKind.TaskCompletion, start + helperCount, start + count);
+                    if (completion.IsMatch)
+                    {
+                        helperCount += completion.Length;
+                        continue;
+                    }
+                }
+
                 bool isExcludedHelper =
                     IsExcludedHandoffHelper(runtimeKind) ||
                     (!allowValueTaskSourceContinuations &&

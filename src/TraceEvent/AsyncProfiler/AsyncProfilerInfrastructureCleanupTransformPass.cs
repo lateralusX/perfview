@@ -928,7 +928,20 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             }
 
             bool hasLeafwardV1Frame = index > 0 && IsActiveV1LogicalFrame(frames[index - 1]);
-            bool hasRootwardV1Frame = IsActiveV1LogicalFrame(frames[index + 1]);
+
+            // Unoptimized code leaves value-task-source completion frames, grouped into a marker, between the adapter
+            // and the V1 frame that completed the value task.
+            int rootward = index + 1;
+            bool hasRootwardInfrastructure =
+                rootward + 1 < frames.Count &&
+                frames[rootward].Presentation == AsyncProfilerStitchedFramePresentation.AsyncInfrastructureFrames &&
+                HasSameMachineryOwner(context, index, 2);
+            if (hasRootwardInfrastructure)
+            {
+                rootward++;
+            }
+
+            bool hasRootwardV1Frame = IsActiveV1LogicalFrame(frames[rootward]);
             bool hasV1Producer =
                 hasLeafwardV1Frame && ReferenceEquals(adapter.Context, frames[index - 1].Context);
             bool hasAdjacentInfrastructure =
@@ -936,7 +949,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 frames[index - 1].Presentation == AsyncProfilerStitchedFramePresentation.AsyncInfrastructureFrames &&
                 HasSameMachineryOwner(context, index - 1, 2);
             bool belongsToRootwardV1Frame =
-                hasRootwardV1Frame && ReferenceEquals(adapter.Context, frames[index + 1].Context);
+                hasRootwardV1Frame && ReferenceEquals(adapter.Context, frames[rootward].Context);
             bool isBoundedByV1Frames = hasLeafwardV1Frame && hasRootwardV1Frame;
             return (hasV1Producer || belongsToRootwardV1Frame) &&
                 (isBoundedByV1Frames || hasAdjacentInfrastructure);

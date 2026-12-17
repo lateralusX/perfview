@@ -105,7 +105,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | D1 | Detect missing session start | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | D2 | Diagnostic counter quality | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| F1 | Completion-relay classification | perfview | M | - | - | Open |
+| F1 | Completion-relay classification | perfview | M | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | F2 | V1 completion proof without CompleteMethod | perfview | M | - | - | Open |
 | F3 | Root resume hop policy | perfview | M | F1; F2 (minimal-mask part) | policy agreed (see F3) | Open |
 | F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
@@ -341,6 +341,13 @@ ownership/layout guards. Default and structural views change only where stated. 
   a relay with no verified dispatcher leafward, and an `ExecuteWithThreadLocal` that runs a Task.Run body.
 - **Metric.** The `between` count on ETW MinOpts drops from ~100% of climb-gap samples to ≤ ~1/10k (the optimized-capture rate). Minimal-mask
   `WhenAllPromise.Invoke`/`SignalCompletion` between-frames drop to about 0. Full-mask exports are unchanged apart from the intended folds.
+- **Progress.**
+  - F1b done: the MinOpts `ValueTaskSourceAsTask` relay (`SignalCompletion`/`SetResult` -> `b__4_0` -> `FinishContinuations`/`TrySetResult`)
+    folds into one marker, the same as the tier-1 layout. The reentrant handoff pass consumes a whole verified Task completion run, and
+    the cleanup pass folds the adapter next to a same-owner marker. EventPipe MinOpts cleanup view: relay between-frames drop from
+    10316 to 269 (V1) and 10064 to 236 (V2). Fullopt exports are unchanged; `check_stacks` WRONG stays 0.
+  - Open: F1c (`ThreadPool` `b__57_0/_1`, `WhenAllPromise.Invoke`, `ExecuteWithThreadLocal` and the rest of the relay list),
+    F1d (collapse repeated V2 `ExecuteDirectly`/`Execute` pairs).
 
 ### F2 - V1 completion proof without CompleteMethod events
 - **Problem.** Under the minimal mask (no CompleteMethod), `InferV1CompletedFrameCount` (stitcher, ~1736) counts a completing

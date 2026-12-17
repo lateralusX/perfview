@@ -89,6 +89,79 @@ namespace TraceEventTests
             scenario.AssertProductionStitch();
         }
 
+        // Unoptimized code leaves FinishContinuations and the value-task-source completion frames visible
+        // between a resumed V1 call stack and the V1 method that completed the awaited value task.
+        [Theory]
+        [InlineData("optimized")]
+        [InlineData("unoptimized")]
+        [InlineData("interrupted")]
+        public void ValueTaskSourceCompletionRelay_FoldsBetweenActiveV1Frames(string layout)
+        {
+            Frame work = Frame.App("Scenario.SampledWork");
+            Frame innerCurrent = Frame.App("Scenario+<InnerAsync>d__10.MoveNext");
+            Frame innerParent = Frame.App("Scenario+<InnerParentAsync>d__11.MoveNext");
+            Frame outerCurrent = Frame.App("Scenario+<OuterAsync>d__20.MoveNext");
+            Frame outerParent = Frame.App("Scenario+<OuterParentAsync>d__21.MoveNext");
+            Frame bridge = Frame.CoreLib(
+                "System.Threading.Tasks.AwaitTaskContinuation.RunOrScheduleAction(class System.Runtime.CompilerServices.IAsyncStateMachineBox,bool)",
+                "AwaitTaskContinuation.RunOrScheduleAction");
+            Frame run = Frame.CoreLib("System.Threading.Tasks.Task.RunContinuations(System.Object)", "Task.RunContinuations");
+            Frame finish = Frame.CoreLib("System.Threading.Tasks.Task.FinishContinuations()", "Task.FinishContinuations");
+            Frame result = Frame.CoreLib("System.Threading.Tasks.Task`1[System.Boolean].TrySetResult(!0)", "Task.TrySetResult");
+            Frame adapter = Frame.CoreLib(
+                "System.Threading.Tasks.ValueTask`1+ValueTaskSourceAsTask+<>c[System.Boolean].<.cctor>b__4_0(class System.Object)",
+                "ValueTaskSourceAsTask.Callback");
+            const string source = "System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore`1[System.Boolean]";
+            Frame signal = Frame.CoreLib(source + ".SignalCompletion()", "Source.SignalCompletion");
+            Frame setResult = Frame.CoreLib(source + ".SetResult(!0)", "Source.SetResult");
+            Frame interruption = Frame.App("Scenario.UnrelatedSynchronousFrame");
+            Frame[] relay = layout == "optimized"
+                ? new[] { bridge, run, result, adapter }
+                : new[] { bridge, run, finish, result, adapter, signal, setResult };
+            Frame[] expectedRelay = new[] { bridge.DispatcherFrames() };
+            if (layout == "interrupted")
+            {
+                // An application frame inside the relay keeps the frames around it visible.
+                relay = new[] { bridge, run, finish, interruption, result, adapter, signal, setResult };
+                expectedRelay = new[] { bridge.DispatcherFrames(), finish, interruption, adapter.DispatcherFrames() };
+            }
+
+            Frame[] innerLogical = { innerCurrent.Logical("Scenario.InnerAsync", -1),
+                innerParent.Logical("Scenario.InnerParentAsync", 1) };
+            Frame[] outerLogical = { outerCurrent.Logical("Scenario.OuterAsync", -1),
+                outerParent.Logical("Scenario.OuterParentAsync", 1) };
+            Frame[] root = { Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+            var scenario = new StitchScenario
+            {
+                Sync = new[] { work, innerCurrent, Frame.V1MoveNextAsDispatcher }
+                    .Concat(relay)
+                    .Concat(new[] { outerCurrent, Frame.V1MoveNextAsDispatcher })
+                    .Concat(root).ToArray(),
+                AsyncSegments = new[]
+                {
+                    new AsyncSegment(AsyncCallstackKind.StateMachineAsync,
+                        new[] { outerLogical[0], outerLogical[1] }, new[] { 0, 1 }),
+                    new AsyncSegment(AsyncCallstackKind.StateMachineAsync,
+                        new[] { innerLogical[0], innerLogical[1] }, new[] { 0, 1 }),
+                },
+                ExpectedStitched = new[] { work, innerLogical[0], innerLogical[1] }
+                    .Concat(expectedRelay).Concat(outerLogical).Concat(root).ToArray(),
+                EnableFrameAnnotations = true,
+                EnableInfrastructureCleanup = true,
+                VerifySampleWeights = true,
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 4,
+                    V1InlineFallbackUsed = 4,
+                    AsyncInfrastructureFramesCollapsed = layout == "optimized" ? 2 : layout == "unoptimized" ? 6 : 12,
+                    ProfilerEnvelopeFramesCollapsed = layout == "optimized" ? 0 : 2,
+                    AsyncReentrantHandoffFramesCollapsed = layout == "optimized" ? 6 : layout == "unoptimized" ? 8 : 0,
+                },
+            };
+
+            scenario.AssertProductionStitch();
+        }
+
         [Theory]
         [InlineData(false, false, false)]
         [InlineData(false, true, false)]
