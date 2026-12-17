@@ -1280,14 +1280,37 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
         /// <summary>
         /// Identifies a faulted or canceled task completion step (TrySetException or TrySetCanceled) whose only
-        /// leafward work is running the task's continuations. The caller still verifies what called the step and
-        /// that the frames share an owner.
+        /// leafward work is running the task's continuations. Unoptimized code leaves up to
+        /// <see cref="MaxTaskCompletionInteriorFrames"/> Task-internal completion stages between RunContinuations and
+        /// the step. <paramref name="continuations"/> receives the RunContinuations index. The caller still verifies
+        /// what called the step and that the frames share an owner.
         /// </summary>
-        public virtual bool IsFaultedTaskContinuationStep(AsyncProfilerCallStackTransformState context, int index) =>
-            index > 0 &&
-            IsHelperFrame(context.Frames[index - 1], RuntimeFrameKind.TaskContinuations) &&
-            (IsTaskFrame(context, index, RuntimeNames.Task.TrySetException) ||
-             IsTaskFrame(context, index, RuntimeNames.Task.TrySetCanceled));
+        public virtual bool IsFaultedTaskContinuationStep(AsyncProfilerCallStackTransformState context, int index,
+            out int continuations)
+        {
+            continuations = -1;
+            if (!IsTaskFrame(context, index, RuntimeNames.Task.TrySetException) &&
+                !IsTaskFrame(context, index, RuntimeNames.Task.TrySetCanceled))
+            {
+                return false;
+            }
+
+            for (int i = index - 1; i >= 0 && i >= index - 1 - MaxTaskCompletionInteriorFrames; i--)
+            {
+                if (IsHelperFrame(context.Frames[i], RuntimeFrameKind.TaskContinuations))
+                {
+                    continuations = i;
+                    return true;
+                }
+
+                if (!IsTaskCompletionInteriorFrame(context, i))
+                {
+                    return false;
+                }
+            }
+
+            return false;
+        }
 
         /// <summary>Checks by name for a physical Sync frame that is <paramref name="method"/> on Task or Task&lt;T&gt;.</summary>
         private static bool IsTaskFrame(AsyncProfilerCallStackTransformState context, int index, string method)

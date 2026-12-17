@@ -934,8 +934,9 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
         /// <summary>
         /// Checks that a TrySetException or TrySetCanceled step at <paramref name="index"/> only hands a faulted V1 task to
-        /// its continuations: RunContinuations is leafward, and the rootward neighbor is the marker of a fault span started
-        /// by the builder's SetException. All three frames must share the call stack and runtime owner.
+        /// its continuations: RunContinuations is leafward, possibly behind Task-internal completion stages, and the
+        /// rootward neighbor is the marker of a fault span started by the builder's SetException. Every frame from
+        /// RunContinuations to the marker must share the call stack and runtime owner.
         /// </summary>
         private static bool IsFaultedContinuationStepInFaultSpan(AsyncProfilerCallStackTransformState context, int index,
             int faultSpanStart, int minimumStart, int mergeEnd)
@@ -947,12 +948,23 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 index + 1 == faultSpanStart && index + 1 < mergeEnd && index - 1 >= minimumStart &&
                 step.Presentation == AsyncProfilerStitchedFramePresentation.Native &&
                 step.Method != MethodIndex.Invalid &&
-                frames[index - 1].Presentation == AsyncProfilerStitchedFramePresentation.Native &&
                 frames[index + 1].Presentation == AsyncProfilerStitchedFramePresentation.AsyncInfrastructureFrames;
+            if (!isNativeStepInFaultSpan ||
+                !context.GetRuntimeSupport(step.CodeAddress).IsFaultedTaskContinuationStep(context, index, out int continuations) ||
+                continuations < minimumStart)
+            {
+                return false;
+            }
 
-            return isNativeStepInFaultSpan &&
-                context.GetRuntimeSupport(step.CodeAddress).IsFaultedTaskContinuationStep(context, index) &&
-                HasSameMachineryOwner(context, index - 1, 3);
+            for (int i = continuations; i < index; i++)
+            {
+                if (frames[i].Presentation != AsyncProfilerStitchedFramePresentation.Native)
+                {
+                    return false;
+                }
+            }
+
+            return HasSameMachineryOwner(context, continuations, index - continuations + 2);
         }
 
         private static bool IsVerifiedValueTaskSourceAsTaskAdapter(

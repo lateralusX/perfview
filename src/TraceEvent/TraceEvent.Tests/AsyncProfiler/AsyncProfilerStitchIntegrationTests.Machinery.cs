@@ -355,6 +355,56 @@ namespace TraceEventTests
         }
 
         [Theory]
+        [InlineData("task-stages")]
+        [InlineData("application")]
+        public void V1ExceptionMachinery_FoldsFaultedContinuationStepBehindTaskStages(string interior)
+        {
+            // Unoptimized code keeps Task-internal stages between RunContinuations and TrySetException. The fault-span
+            // rule still folds the step and the stages; any other frame between them keeps the step.
+            StitchScenario scenario = CreateV1ExceptionMachineryScenario(inline: true, resumedByV2Dispatch: true);
+            Frame[] stages = interior == "task-stages"
+                ? new[]
+                {
+                    Frame.CoreLib("System.Threading.Tasks.Task.FinishContinuations()", "Task.FinishContinuations"),
+                    Frame.CoreLib("System.Threading.Tasks.Task.FinishStageThree()", "Task.FinishStageThree"),
+                    Frame.CoreLib("System.Threading.Tasks.Task.FinishStageTwo()", "Task.FinishStageTwo"),
+                    Frame.CoreLib("System.Threading.Tasks.Task.FinishSlow(bool)", "Task.FinishSlow"),
+                    Frame.CoreLib("System.Threading.Tasks.Task.Finish(bool)", "Task.Finish"),
+                }
+                : new[] { Frame.App("Scenario.InteriorWork") };
+            Func<Frame[], Frame[]> insertStages = frames => frames.Take(4).Concat(stages).Concat(frames.Skip(4)).ToArray();
+            scenario.Sync = insertStages(scenario.Sync);
+            scenario.EnableInfrastructureCleanup = false;
+            scenario.ExpectedWithoutInfrastructureCleanup = insertStages(scenario.ExpectedWithoutInfrastructureCleanup);
+            scenario.ExpectedWithoutNormalization = insertStages(scenario.ExpectedWithoutNormalization);
+            scenario.ExpectedStitched = scenario.ExpectedWithoutInfrastructureCleanup.ToArray();
+            scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = 0;
+            scenario.ExpectedDiagnostics.ProfilerEnvelopeFramesCollapsed = 0;
+            scenario.AssertTransformContext = context =>
+            {
+                var stageNames = new HashSet<string>(stages.Select(stage => stage.SymbolName));
+                Func<AsyncProfilerStitchedFrame, string> nameOf = frame => frame.CodeAddress != CodeAddressIndex.Invalid
+                    ? context.TraceLog.CodeAddresses[frame.CodeAddress].FullMethodName
+                    : string.Empty;
+                var frames = context.Frames.Select(frame => frame.Origin == AsyncProfilerStitchedFrameOrigin.Sync
+                    ? AsyncProfilerStitchedFrame.CreateSync(
+                        new AsyncProfilerStitchSyncFrame(frame.CodeAddress, frame.Method, frame.SyncClassification), context: null)
+                    : frame).ToList();
+                Assert.Equal(stages.Length, frames.Count(frame => stageNames.Contains(nameOf(frame))));
+
+                var state = CreateOptionalInfrastructureTransformState(context, frames, includePlacement: false);
+                new AsyncProfilerInfrastructureCleanupTransformPass().Apply(state);
+                bool isApplication = interior == "application";
+                Assert.Equal(isApplication, frames.Any(frame =>
+                    nameOf(frame).Contains("Task.TrySetException") &&
+                    frame.Presentation == AsyncProfilerStitchedFramePresentation.Native));
+                Assert.Equal(isApplication, frames.Any(frame =>
+                    stageNames.Contains(nameOf(frame)) &&
+                    frame.Presentation == AsyncProfilerStitchedFramePresentation.Native));
+            };
+            scenario.AssertProductionStitch();
+        }
+        [Theory]
         [InlineData("task-result", false)]
         [InlineData("task-result", true)]
         [InlineData("task-chain", false)]
@@ -1241,7 +1291,7 @@ namespace TraceEventTests
         public void TaskCompletionInteriorWithoutVerifiedAnchor_FoldsOnlyTaskStages(string interior, bool hasContext)
         {
             // Unoptimized code keeps Task-internal stages between RunContinuations and TrySetResult. Without a verified
-            // completion anchor the pair's ends group one frame at a time, so the owned interior folds on its own.
+            // completion anchor the pair's ends group one frame at a time, so stranded stages fold after grouping.
             StitchScenario scenario = CreateV1CompletionMachineryScenario();
             Frame stage = interior == "task-stage"
                 ? Frame.CoreLib("System.Threading.Tasks.Task.FinishContinuations()", "Task.FinishContinuations")
