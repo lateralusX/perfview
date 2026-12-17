@@ -546,6 +546,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             }
 
             GroupAdaptersAdjacentToNewMarkers(context, cleanupStart, cleanupEnd, rejectedSpans, rejectedDuringGrouping);
+            GroupTaskCompletionStagesBetweenMarkers(context, cleanupStart, cleanupEnd, rejectedSpans, rejectedDuringGrouping);
             MergeAdjacentMarkers(frames, cleanupStart, cleanupEnd, rejectedSpans, rejectedDuringGrouping);
         }
 
@@ -570,6 +571,53 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                     CollapseMachinerySpan(frames, i, 1);
                     context.Diagnostics.AsyncInfrastructureFramesCollapsed++;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Groups Task-internal completion stages left between two markers. Unoptimized code keeps these stages between
+        /// RunContinuations and the completion step; when the pair has no verified anchor, grouping handles its ends one
+        /// frame at a time and strands the stages. Only stages that share the owner of both markers are converted, in
+        /// place, so indices and bounds stay valid.
+        /// </summary>
+        private static void GroupTaskCompletionStagesBetweenMarkers(AsyncProfilerCallStackTransformState context,
+            int cleanupStart, int cleanupEnd,
+            List<(int Start, int End)> rejectedSpans, List<(int Start, int End)> rejectedDuringGrouping)
+        {
+            List<AsyncProfilerStitchedFrame> frames = context.Frames;
+            for (int i = Math.Max(1, cleanupStart); i < cleanupEnd; i++)
+            {
+                if (frames[i - 1].Presentation != AsyncProfilerStitchedFramePresentation.AsyncInfrastructureFrames ||
+                    IsProtected(i - 1, rejectedSpans, rejectedDuringGrouping))
+                {
+                    continue;
+                }
+
+                int end = i;
+                while (end < cleanupEnd &&
+                    frames[end].Presentation == AsyncProfilerStitchedFramePresentation.Native &&
+                    !IsProtected(end, rejectedSpans, rejectedDuringGrouping) &&
+                    context.GetRuntimeSupport(frames[end].CodeAddress).IsTaskCompletionStage(context, end))
+                {
+                    end++;
+                }
+
+                bool isStranded =
+                    end > i && end < cleanupEnd &&
+                    frames[end].Presentation == AsyncProfilerStitchedFramePresentation.AsyncInfrastructureFrames &&
+                    !IsProtected(end, rejectedSpans, rejectedDuringGrouping) &&
+                    HasSameMachineryOwner(context, i - 1, end - i + 2);
+                if (isStranded)
+                {
+                    for (int stage = i; stage < end; stage++)
+                    {
+                        CollapseMachinerySpan(frames, stage, 1);
+                    }
+
+                    context.Diagnostics.AsyncInfrastructureFramesCollapsed += end - i;
+                }
+
+                i = end;
             }
         }
 

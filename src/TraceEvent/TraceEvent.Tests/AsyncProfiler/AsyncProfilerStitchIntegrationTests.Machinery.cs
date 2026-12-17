@@ -1233,6 +1233,48 @@ namespace TraceEventTests
             scenario.AssertProductionStitch();
         }
 
+        [Theory]
+        [InlineData("task-stage", false)]
+        [InlineData("task-stage", true)]
+        [InlineData("application", false)]
+        [InlineData("application", true)]
+        public void TaskCompletionInteriorWithoutVerifiedAnchor_FoldsOnlyTaskStages(string interior, bool hasContext)
+        {
+            // Unoptimized code keeps Task-internal stages between RunContinuations and TrySetResult. Without a verified
+            // completion anchor the pair's ends group one frame at a time, so the owned interior folds on its own.
+            StitchScenario scenario = CreateV1CompletionMachineryScenario();
+            Frame stage = interior == "task-stage"
+                ? Frame.CoreLib("System.Threading.Tasks.Task.FinishContinuations()", "Task.FinishContinuations")
+                : Frame.App("Scenario.InteriorWork");
+            scenario.Sync = scenario.Sync.Take(4).Concat(new[] { stage }).Concat(scenario.Sync.Skip(4)).ToArray();
+            scenario.EnableInfrastructureCleanup = false;
+            scenario.ExpectedStitched = scenario.ExpectedWithoutInfrastructureCleanup.Take(4).Concat(new[] { stage })
+                .Concat(scenario.ExpectedWithoutInfrastructureCleanup.Skip(4)).ToArray();
+            scenario.ExpectedWithoutInfrastructureCleanup = scenario.ExpectedStitched.ToArray();
+            scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = 0;
+            scenario.ExpectedDiagnostics.ProfilerEnvelopeFramesCollapsed = 0;
+            scenario.ExpectedDiagnostics.RuntimeResumptionBridgeFramesCollapsed = 0;
+            scenario.AssertTransformContext = context =>
+            {
+                AsyncProfilerCallStack callStack = Assert.Single(context.Segments);
+                Func<AsyncProfilerStitchedFrame, bool> isStage = frame =>
+                    frame.CodeAddress != CodeAddressIndex.Invalid &&
+                    context.TraceLog.CodeAddresses[frame.CodeAddress].FullMethodName == stage.SymbolName;
+                var frames = context.Frames.Select(frame => frame.Origin == AsyncProfilerStitchedFrameOrigin.Sync
+                    ? AsyncProfilerStitchedFrame.CreateSync(
+                        new AsyncProfilerStitchSyncFrame(frame.CodeAddress, frame.Method, frame.SyncClassification),
+                        hasContext ? callStack : null)
+                    : frame).ToList();
+                Assert.Contains(frames, frame => isStage(frame));
+
+                var state = CreateOptionalInfrastructureTransformState(context, frames, includePlacement: false);
+                new AsyncProfilerInfrastructureCleanupTransformPass().Apply(state);
+                Assert.Equal(interior == "application", frames.Any(frame =>
+                    isStage(frame) && frame.Presentation == AsyncProfilerStitchedFramePresentation.Native));
+            };
+            scenario.AssertProductionStitch();
+        }
+
         [Fact]
         public void V1CompletionMachinery_UnownedLeafwardHandoffDoesNotProtectTheCompletion()
         {

@@ -960,6 +960,12 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         }
 
         /// <summary>
+        /// Checks for a Task-internal completion stage that unoptimized code leaves between RunContinuations and the
+        /// completion step. The caller verifies the surrounding layout and ownership.
+        /// </summary>
+        internal bool IsTaskCompletionStage(AsyncProfilerCallStackTransformState context, int index) =>
+            IsTaskCompletionInteriorFrame(context, index);
+        /// <summary>
         /// Checks for an unclassified Task or Task&lt;T&gt; frame that is not itself a continuation or completion anchor.
         /// </summary>
         private static bool IsTaskCompletionInteriorFrame(AsyncProfilerCallStackTransformState context, int index)
