@@ -914,6 +914,21 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 output.Add(AsyncProfilerStitchedFrame.CreateAsyncDispatchTarget(segment, match.CompletedFrameCount));
             }
 
+            // A fully completed enclosing call stack resumed the inner one. Keep its methods as completed frames
+            // instead of the dropped physical completion plumbing.
+            if (match.FullyCompleted)
+            {
+                for (int k = 0; k < match.Frames.FrameCount; k++)
+                {
+                    if (match.Frames.IsCapturedFrameAt(k))
+                    {
+                        output.Add(AsyncProfilerStitchedFrame.CreateAsyncCompleted(segment, k));
+                    }
+                }
+
+                return;
+            }
+
             for (int k = match.RemainingStart; k < match.Frames.FrameCount; k++)
             {
                 output.Add(AsyncProfilerStitchedFrame.CreateAsync(segment, k));
@@ -1020,7 +1035,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             // Record the async span before adding BROKEN, which marks missing physical callers.
             if (!match.InitialV2Dispatch)
             {
-                context.Placements?.Add(new AsyncProfilerCallStackPlacement(match.Segment, match.OutputStart, context.Output.Count, instrumentedDispatch, dispatch));
+                context.Placements?.Add(new AsyncProfilerCallStackPlacement(match.Segment, match.OutputStart, context.Output.Count,
+                    instrumentedDispatch, dispatch, match.FullyCompleted));
             }
 
             if (match.IncompleteRoot)

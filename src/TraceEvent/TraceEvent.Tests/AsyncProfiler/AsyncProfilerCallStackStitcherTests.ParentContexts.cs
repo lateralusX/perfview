@@ -217,6 +217,63 @@ namespace TraceEventTests
         }
 
         [Fact]
+        public void ParentContexts_FullyCompletedWakersDoNotRepeatTheSharedParentChain()
+        {
+            var s = new Scenario();
+            var index = new AsyncProfilerCallStacksIndex();
+            ProcessIndex process = (ProcessIndex)1;
+            var sampledThread = new AsyncProfilerThreadKey(process, 100);
+            var parentThread = new AsyncProfilerThreadKey(process, 200);
+            AsyncProfilerCallStack request = AddIndexedSegment(
+                s, index, parentThread, dispatcherId: 10, depth: 0,
+                startQpc: 0, endQpc: 500, firstCodeAddress: 100);
+            AsyncProfilerCallStack outerWaker = AddIndexedSegment(
+                s, index, sampledThread, dispatcherId: 1, depth: 0,
+                startQpc: 300, endQpc: 400, firstCodeAddress: 30);
+            AsyncProfilerCallStack innerWaker = AddIndexedSegment(
+                s, index, sampledThread, dispatcherId: 2, depth: 1,
+                startQpc: 310, endQpc: 400, firstCodeAddress: 20);
+            AsyncProfilerCallStack resumed = AddIndexedSegment(
+                s, index, sampledThread, dispatcherId: 3, depth: 2,
+                startQpc: 320, endQpc: 400, firstCodeAddress: 10);
+            index.AddDispatcherInfo(parentThread, dispatcherId: 1, parentDispatcherId: 10, creationQpc: 50);
+            index.AddDispatcherInfo(parentThread, dispatcherId: 2, parentDispatcherId: 10, creationQpc: 60);
+            index.AddDispatcherInfo(parentThread, dispatcherId: 3, parentDispatcherId: 10, creationQpc: 70);
+
+            var frames = new List<AsyncProfilerStitchedFrame>
+            {
+                AsyncProfilerStitchedFrame.CreateAsync(resumed, 0),
+                AsyncProfilerStitchedFrame.CreateAsyncCompleted(innerWaker, 0),
+                AsyncProfilerStitchedFrame.CreateAsyncCompleted(outerWaker, 0),
+            };
+            var placements = new[]
+            {
+                new AsyncProfilerCallStackPlacement(resumed, leafIndex: 0, rootIndexExclusive: 1),
+                new AsyncProfilerCallStackPlacement(innerWaker, leafIndex: 1, rootIndexExclusive: 2, fullyCompleted: true),
+                new AsyncProfilerCallStackPlacement(outerWaker, leafIndex: 2, rootIndexExclusive: 3, fullyCompleted: true),
+            };
+
+            new AsyncProfilerParentContextBuilder().AddParentContexts(
+                index,
+                new[] { resumed, innerWaker, outerWaker },
+                placements,
+                frames,
+                AsyncProfilerParentContextBuilder.DefaultMaximumDepth);
+
+            // The resumed call stack's chain is inserted once, directly root-ward of it and leaf-ward of the wakers.
+            int chainLength = request.Frames.FrameCount;
+            Assert.Equal(3 + chainLength, frames.Count);
+            Assert.Same(resumed, frames[0].Context);
+            Assert.All(frames.Skip(1).Take(chainLength), frame =>
+            {
+                Assert.Same(request, frame.Context);
+                Assert.Equal(AsyncProfilerStitchedFrameOrigin.AsyncContextParent, frame.Origin);
+            });
+            Assert.Same(innerWaker, frames[1 + chainLength].Context);
+            Assert.Same(outerWaker, frames[2 + chainLength].Context);
+        }
+
+        [Fact]
         public void ParentContexts_CycleStopsBeforeRepeatingACallStack()
         {
             var s = new Scenario();

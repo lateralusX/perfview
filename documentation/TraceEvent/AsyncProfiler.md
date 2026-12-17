@@ -297,7 +297,7 @@ source's frame metadata, even when two frames display the same name.
 | `EnableNormalization` | On | Simplifies verified runtime patterns. Turning it off does not turn off stitching. |
 | `EnableInfrastructureCleanup` | Off | Groups verified async runtime frames. |
 | `EnableFrameAnnotations` | Off | Adds V1/V2 kind and V1 state to frame names. |
-| `EnableParentContexts` | Off | Adds the creating async context above each active one. |
+| `EnableParentContexts` | Off | Adds the creating async context above each active one. Its frames are always prefixed `[Async V1 parent]` or `[Async V2 parent]`. |
 | `MaximumParentContextDepth` | 8 | How many parent contexts to add. |
 
 **Infrastructure cleanup** is not general framework filtering. It only

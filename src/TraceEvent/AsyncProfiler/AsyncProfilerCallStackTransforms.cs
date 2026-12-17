@@ -58,7 +58,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// are not inferred. If both normal-completion and exception-unwind records were observed for the parent's
         /// process, instrumentation kind, and configuration epoch, completed frames are removed at child creation
         /// time and the first remaining V1 frame displays inferred running state -1. Otherwise the captured
-        /// resume/append stack is replayed unchanged. Captured states and IPs remain unchanged in frame metadata;
+        /// resume/append stack is replayed unchanged. Parent frames are always named with an "[Async V1 parent] " or
+        /// "[Async V2 parent] " prefix, even when frame annotations are disabled. Captured states and IPs remain unchanged in frame metadata;
         /// this does not establish an exact creation-time execution IP or prove every progress record was captured.
         /// Stack computers use these settings when their UseAsyncProfiler option is set.
         /// </summary>

@@ -612,9 +612,6 @@ namespace TraceEventTests
                                 Labels(ExpectedStitched.Where(
                                     frame => !parentKeys.Contains(frame.Key))),
                                 filteredContextOutput.ScenarioFrames);
-                            Assert.DoesNotContain(
-                                "[Async resumed parent context]",
-                                filteredContextOutput.GroupingFrames);
                         }
 
                         if (VerifyThreadTimeComputer)

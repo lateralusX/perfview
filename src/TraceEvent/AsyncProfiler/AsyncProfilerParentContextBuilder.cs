@@ -42,6 +42,13 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             for (int placementIndex = placements.Count - 1; placementIndex >= 0; placementIndex--)
             {
                 AsyncProfilerCallStackPlacement placement = placements[placementIndex];
+
+                // A completed call stack only resumed the inner one; its parents would repeat the inner call stack's parents.
+                if (placement.FullyCompleted)
+                {
+                    continue;
+                }
+
                 CollectMissingParents(index, placement.CallStack, maximumDepth);
                 if (m_chain.Count == 0)
                 {

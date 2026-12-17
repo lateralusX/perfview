@@ -625,7 +625,12 @@ namespace TraceEventTests
             scenario.AssertTransformContext = context =>
             {
                 AsyncProfilerCallStack outer = context.Segments[1];
-                Assert.DoesNotContain(context.Frames, frame => ReferenceEquals(frame.Context, outer));
+                Assert.Equal(new[] { 0, 1 }, context.Frames.Where(frame => ReferenceEquals(frame.Context, outer))
+                    .Select(frame =>
+                    {
+                        Assert.Equal(AsyncProfilerStitchedFrameOrigin.AsyncCompleted, frame.Origin);
+                        return frame.SegmentFrameIndex;
+                    }));
                 AsyncProfilerStitchedFrame target = Assert.Single(context.Frames.Where(frame =>
                     frame.Origin == AsyncProfilerStitchedFrameOrigin.AsyncDispatchTarget));
                 Assert.Same(context.Segments[0], target.Context);
@@ -640,6 +645,20 @@ namespace TraceEventTests
                 Assert.False(context.HasVerifiedV1CompletionAnchor(outer, anchor, allowCompletionUnwind: true));
                 Assert.Equal(enableNormalization || enableInfrastructureCleanup,
                     context.HasVerifiedCompletedV1OuterDispatch(outer, anchor));
+            };
+            scenario.AssertStitchedStackSource = stackSource =>
+            {
+                var completed = new List<string>();
+                for (int i = 0; i < stackSource.CallFrameIndexLimit; i++)
+                {
+                    if (stackSource.TryGetAsyncProfilerCallStackFrameInfo((StackSourceFrameIndex)i, out AsyncProfilerCallStackSourceFrameInfo info) &&
+                        info.IsCompleted)
+                    {
+                        completed.Add(stackSource.GetFrameName((StackSourceFrameIndex)i, false));
+                    }
+                }
+                Assert.Equal(2, completed.Count);
+                Assert.All(completed, name => Assert.EndsWith("state -2]", name));
             };
             scenario.AssertProductionStitch();
         }
@@ -682,10 +701,10 @@ namespace TraceEventTests
             Frame[] helpers = obstruction == "interrupted"
                 ? new[] { yield, Frame.App("Observer.Callback"), yield } : new[] { replacement };
             scenario.Sync = scenario.Sync.Take(6).Concat(helpers).Concat(scenario.Sync.Skip(7)).ToArray();
-            scenario.ExpectedWithoutInfrastructureCleanup = scenario.ExpectedWithoutInfrastructureCleanup.Take(4)
-                .Concat(helpers).Concat(scenario.ExpectedWithoutInfrastructureCleanup.Skip(5)).ToArray();
-            scenario.ExpectedStitched = scenario.ExpectedStitched.Take(3).Concat(helpers)
-                .Concat(scenario.ExpectedStitched.Skip(3)).ToArray();
+            scenario.ExpectedWithoutInfrastructureCleanup = scenario.ExpectedWithoutInfrastructureCleanup.Take(6)
+                .Concat(helpers).Concat(scenario.ExpectedWithoutInfrastructureCleanup.Skip(7)).ToArray();
+            scenario.ExpectedStitched = scenario.ExpectedStitched.Take(5).Concat(helpers)
+                .Concat(scenario.ExpectedStitched.Skip(5)).ToArray();
             scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = 4;
             scenario.ExpectedDiagnostics.RuntimeResumptionBridgeFramesCollapsed = 0;
             scenario.AssertProductionStitch();
@@ -2053,10 +2072,15 @@ namespace TraceEventTests
                 .Logical("Scenario.ParallelWhenAllAsync", state: 0);
             Frame outerLeaf = Frame.App("Scenario+<BurnCpuAsync>d__115.MoveNext");
             Frame outerRoot = Frame.App("Scenario+<ParallelBranchAsync>d__13.MoveNext");
+            Frame completedLeaf = outerLeaf.Logical("Scenario.BurnCpuAsync", state: -2);
+            Frame completedRoot = outerRoot.Logical("Scenario.ParallelBranchAsync", state: -2);
             Frame yield = Frame.CoreLib(
                 "System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter+<>c.<OutputCorrelationEtwEvent>b__6_0(System.Action,System.Threading.Tasks.Task)",
                 "Yield.Correlation");
-            Frame[] structural = { native, resume, dispatch, inner, yield, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+            Frame[] structural =
+            {
+                native, resume, dispatch, inner, completedLeaf, completedRoot, yield, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart,
+            };
             return new StitchScenario
             {
                 Kind = AsyncCallstackKind.StateMachineAsync,
@@ -2068,7 +2092,10 @@ namespace TraceEventTests
                         { MethodCompletions = 2 },
                     AsyncSegment.StateMachine(inner),
                 },
-                ExpectedStitched = new[] { native, resume.DispatcherFrames(), inner, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart },
+                ExpectedStitched = new[]
+                {
+                    native, resume.DispatcherFrames(), inner, completedLeaf, completedRoot, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart,
+                },
                 ExpectedWithoutInfrastructureCleanup = structural,
                 EnableFrameAnnotations = true,
                 EnableInfrastructureCleanup = true,

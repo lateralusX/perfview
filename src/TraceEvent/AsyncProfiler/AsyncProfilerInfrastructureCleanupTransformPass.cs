@@ -1557,7 +1557,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             for (int i = frames.Count - 1; i >= 0; i--)
             {
                 if (ReferenceEquals(frames[i].Context, rootCallStack) &&
-                    frames[i].ContextKind == AsyncProfilerStitchedFrameContextKind.Active)
+                    frames[i].ContextKind == AsyncProfilerStitchedFrameContextKind.Active &&
+                    frames[i].Origin != AsyncProfilerStitchedFrameOrigin.AsyncCompleted)
                 {
                     return i;
                 }

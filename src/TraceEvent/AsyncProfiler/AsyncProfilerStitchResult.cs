@@ -15,13 +15,14 @@ namespace Microsoft.Diagnostics.Tracing.Computers
     {
         internal AsyncProfilerCallStackPlacement(AsyncProfilerCallStack callStack,
             int leafIndex, int rootIndexExclusive, CodeAddressIndex instrumentedDispatch = CodeAddressIndex.Invalid,
-            CodeAddressIndex dispatch = CodeAddressIndex.Invalid)
+            CodeAddressIndex dispatch = CodeAddressIndex.Invalid, bool fullyCompleted = false)
         {
             CallStack = callStack;
             LeafIndex = leafIndex;
             RootIndexExclusive = rootIndexExclusive;
             InstrumentedDispatch = instrumentedDispatch;
             Dispatch = dispatch;
+            FullyCompleted = fullyCompleted;
         }
 
         internal AsyncProfilerCallStack CallStack { get; }
@@ -34,6 +35,9 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         internal CodeAddressIndex InstrumentedDispatch { get; }
 
         internal CodeAddressIndex Dispatch { get; }
+
+        // A fully completed enclosing call stack that resumed the inner one; its frames are all completed.
+        internal bool FullyCompleted { get; }
     }
 
     /// <summary>The merged frames (leaf-to-root), stitching state, and diagnostics from a stitch.</summary>

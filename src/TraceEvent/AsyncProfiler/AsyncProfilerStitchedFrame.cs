@@ -66,6 +66,12 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
         /// <summary>A display label without physical or captured async-method identity.</summary>
         Synthetic,
+
+        /// <summary>
+        /// A captured frame of a fully completed enclosing call stack whose completion resumed the inner call stack.
+        /// Its body has returned; the frame records which completed work led to the resumption.
+        /// </summary>
+        AsyncCompleted,
     }
 
     /// <summary>The async-context membership of a <see cref="AsyncProfilerStitchedFrame"/>.</summary>
@@ -296,6 +302,17 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 AsyncProfilerStitchedFramePresentation.LogicalStateMachineMethod,
                 context,
                 isDispatcherTailUnwind: isDispatcherTailUnwind);
+
+        /// <summary>Creates a logical frame of a fully completed enclosing call stack.</summary>
+        public static AsyncProfilerStitchedFrame CreateAsyncCompleted(AsyncProfilerCallStack context, int segmentFrameIndex) =>
+            new AsyncProfilerStitchedFrame(
+                AsyncProfilerStitchedFrameOrigin.AsyncCompleted,
+                context.Frames.CodeAddressAt(segmentFrameIndex),
+                MethodIndex.Invalid,
+                context.Frames,
+                segmentFrameIndex,
+                AsyncProfilerStitchSyncFrameKind.None,
+                GetAsyncPresentation(context), context);
 
         /// <summary>Creates a logical frame from captured async data.</summary>
         public static AsyncProfilerStitchedFrame CreateAsync(AsyncProfilerCallStack context, int segmentFrameIndex) =>

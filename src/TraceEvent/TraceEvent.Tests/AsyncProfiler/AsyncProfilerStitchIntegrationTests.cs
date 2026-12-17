@@ -174,12 +174,12 @@ namespace TraceEventTests
                             Assert.Equal(stateMachineParent ? 4 : 0, info.State);
                             if (stateMachineParent)
                             {
-                                Assert.StartsWith("[Async V1] ", name);
+                                Assert.StartsWith("[Async V1 parent] ", name);
                                 Assert.EndsWith("[ordinal 3, state -1]", name);
                             }
                             else
                             {
-                                Assert.StartsWith("[Async V2] ", name);
+                                Assert.StartsWith("[Async V2 parent] ", name);
                                 Assert.DoesNotContain("state ", name);
                             }
                         }

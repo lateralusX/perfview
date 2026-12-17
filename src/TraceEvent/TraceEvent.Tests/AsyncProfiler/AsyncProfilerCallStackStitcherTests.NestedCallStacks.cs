@@ -349,7 +349,7 @@ namespace TraceEventTests
         }
 
         [Fact]
-        public void MixedV2InnerAndFullyCompletedV1Outer_RemovesCompletionChain()
+        public void MixedV2InnerAndFullyCompletedV1Outer_ReplacesCompletionChainWithCompletedFrames()
         {
             var s = new Scenario();
             s.MarkMethodCompletionObserved(AsyncCallstackKind.StateMachineAsync);
@@ -376,17 +376,60 @@ namespace TraceEventTests
 
             AsyncProfilerStitchResult result = s.Run(sync, new[] { inner, outer });
 
-            Assert.Equal(new[] { Scenario.CA(50), Scenario.CA(51), Scenario.CA(60) },
+            Assert.Equal(new[] { Scenario.CA(50), Scenario.CA(51), Scenario.CA(800), Scenario.CA(801), Scenario.CA(60) },
                 result.Frames.Select(frame => frame.CodeAddress));
+            Assert.All(result.Frames.Skip(2).Take(2), frame =>
+            {
+                Assert.Equal(AsyncProfilerStitchedFrameOrigin.AsyncCompleted, frame.Origin);
+                Assert.Same(outer, frame.Context);
+            });
             Assert.Equal(2, result.Diagnostics.SegmentsProcessed);
             Assert.Equal(2, result.Diagnostics.V2InfrastructureFramesCollapsed);
+            Assert.Equal(0, result.Diagnostics.BoundariesNotFound);
+        }
+
+        [Fact]
+        public void V2InnerAndFullyCompletedV2Outer_ReplacesCompletionChainWithCompletedFrames()
+        {
+            var s = new Scenario();
+            s.MarkMethodCompletionObserved(AsyncCallstackKind.RuntimeAsync);
+            AsyncProfilerCallStack outer = s.Segment(AsyncCallstackKind.RuntimeAsync,
+                frameCodeAddrs: new[] { 800, 801 }, frameMethods: new[] { 20, 21 },
+                completions: Completed(2));
+            AsyncProfilerCallStack inner = s.Segment(AsyncCallstackKind.RuntimeAsync,
+                frameCodeAddrs: new[] { 700, 701 }, frameMethods: new[] { 10, 11 }, completions: Completed(0));
+
+            var sync = new[]
+            {
+                s.Sync(50, 10),                       // inner current
+                s.Boundary(51, Wrapper(0)),
+                s.Sync(55, 91),                       // Task.RunContinuations from the completed outer
+                s.Sync(52, 20),                       // completed outer leaf body
+                s.Boundary(53, Wrapper(0)),
+                s.Sync(60, 99),                       // ThreadPool dispatch anchor
+            };
+
+            AsyncProfilerStitchResult result = s.Run(sync, new[] { inner, outer });
+
+            Assert.Equal(new[] { Scenario.CA(50), Scenario.CA(701), Scenario.CA(800), Scenario.CA(801), Scenario.CA(60) },
+                result.Frames.Select(frame => frame.CodeAddress));
+            Assert.All(result.Frames.Skip(2).Take(2), frame =>
+            {
+                Assert.Equal(AsyncProfilerStitchedFrameOrigin.AsyncCompleted, frame.Origin);
+                Assert.Same(outer, frame.Context);
+            });
+            AsyncProfilerCallStackPlacement innerPlacement = Assert.Single(result.SegmentPlacements, p => ReferenceEquals(p.CallStack, inner));
+            AsyncProfilerCallStackPlacement outerPlacement = Assert.Single(result.SegmentPlacements, p => ReferenceEquals(p.CallStack, outer));
+            Assert.False(innerPlacement.FullyCompleted);
+            Assert.True(outerPlacement.FullyCompleted);
+            Assert.Equal(2, outerPlacement.LeafIndex);
             Assert.Equal(0, result.Diagnostics.BoundariesNotFound);
         }
 
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void MixedV2InnerAndV1Outer_CompletionMarkerRemovesFinalV1Frame(bool openOuter)
+        public void MixedV2InnerAndV1Outer_CompletionMarkerCompletesFinalV1Frame(bool openOuter)
         {
             // A trace can end while the enclosing V1 dispatcher still runs the inner continuation, leaving its
             // interval open. The physical completion proof also verifies that open call stack.
@@ -414,8 +457,10 @@ namespace TraceEventTests
 
             AsyncProfilerStitchResult result = s.Run(sync, new[] { inner, outer });
 
-            Assert.Equal(new[] { Scenario.CA(50), Scenario.CA(51), Scenario.CA(60) },
+            Assert.Equal(new[] { Scenario.CA(50), Scenario.CA(51), Scenario.CA(800), Scenario.CA(801), Scenario.CA(60) },
                 result.Frames.Select(frame => frame.CodeAddress));
+            Assert.All(result.Frames.Skip(2).Take(2),
+                frame => Assert.Equal(AsyncProfilerStitchedFrameOrigin.AsyncCompleted, frame.Origin));
             Assert.Equal(1, result.Diagnostics.V1InlineFallbackUsed);
             Assert.Equal(0, result.Diagnostics.BoundariesNotFound);
 

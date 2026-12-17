@@ -738,20 +738,6 @@ namespace TraceEventTests
                     SegmentsProcessed = 2,
                     V2InfrastructureFramesCollapsed = 4,
                 },
-                AssertOutputs = (normal, stitched) =>
-                {
-                    Assert.Equal(
-                        new[]
-                        {
-                            "[Async resumed parent context]",
-                            "[Async resumed parent context]",
-                        },
-                        stitched.GroupingFrames.Where(
-                            frame => string.Equals(
-                                frame,
-                                "[Async resumed parent context]",
-                                StringComparison.Ordinal)));
-                },
                 AssertStitchedStackSource = stackSource =>
                 {
                     bool foundParentContext = false;
@@ -770,7 +756,12 @@ namespace TraceEventTests
                                 continue;
                             }
 
-                            if (info.IsParentContext || enableFrameAnnotations)
+                            if (info.IsParentContext)
+                            {
+                                Assert.StartsWith("[Async V2 parent] ", name);
+                                Assert.DoesNotContain("![Async V2", name);
+                            }
+                            else if (enableFrameAnnotations)
                             {
                                 Assert.StartsWith("[Async V2] ", name);
                                 Assert.DoesNotContain("![Async V2] ", name);
@@ -888,10 +879,6 @@ namespace TraceEventTests
                     SegmentsProcessed = 2,
                     V2InfrastructureFramesCollapsed = 4,
                 },
-                AssertOutputs = (normal, stitched) =>
-                    Assert.DoesNotContain(
-                        "[Async resumed parent context]",
-                        stitched.GroupingFrames),
                 AssertStitchedStackSource = stackSource =>
                 {
                     bool foundAnnotatedCurrent = false;
@@ -970,12 +957,6 @@ namespace TraceEventTests
                     SegmentsProcessed = 2,
                     V2InfrastructureFramesCollapsed = 4,
                 },
-                AssertOutputs = (normal, stitched) =>
-                {
-                    Assert.Contains(
-                        "[Async resumed parent context]",
-                        stitched.GroupingFrames);
-                },
                 AssertStitchedStackSource = stackSource =>
                 {
                     stackSource.ForEach(sample =>
@@ -1006,9 +987,13 @@ namespace TraceEventTests
                         Assert.NotEqual(StackSourceFrameIndex.Invalid, activeParent);
                         Assert.NotEqual(StackSourceFrameIndex.Invalid, parentContext);
                         Assert.NotEqual(activeParent, parentContext);
+                        string activeName = stackSource.GetFrameName(activeParent, false);
+                        string parentName = stackSource.GetFrameName(parentContext, false);
+                        Assert.StartsWith("[Async V2] ", activeName);
+                        Assert.StartsWith("[Async V2 parent] ", parentName);
                         Assert.Equal(
-                            stackSource.GetFrameName(activeParent, false),
-                            stackSource.GetFrameName(parentContext, false));
+                            activeName.Substring("[Async V2] ".Length),
+                            parentName.Substring("[Async V2 parent] ".Length));
                     });
                 },
             };

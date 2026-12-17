@@ -332,7 +332,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
         /// <summary>
         /// Verifies ownership of runtime helpers after a V1 root call stack has fully completed
-        /// and has no frames left in the stitched result. Uses saved dispatcher evidence for
+        /// and has only completed frames left in the stitched result. Uses saved dispatcher evidence for
         /// the root and its immediate nested call stack instead of an active method frame.
         /// </summary>
         internal bool HasVerifiedCompletedV1OuterDispatch(AsyncProfilerCallStack callStack, CodeAddressIndex bridge)
@@ -372,28 +372,32 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return false;
             }
 
-            // The completed root must no longer own any output frames.
+            // The completed root may only own its completed frames.
             foreach (AsyncProfilerStitchedFrame frame in Frames)
             {
-                if (ReferenceEquals(frame.Context, callStack))
+                if (ReferenceEquals(frame.Context, callStack) &&
+                    frame.Origin != AsyncProfilerStitchedFrameOrigin.AsyncCompleted)
                 {
                     return false;
                 }
             }
 
-            return HasEmptyRootSpanAfterNestedSpan(callStack, nestedCallStack);
+            return HasCompletedRootSpanAfterNestedSpan(callStack, nestedCallStack);
         }
 
-        /// <summary>Requires an empty root span immediately after the nested dispatch's physical span.</summary>
-        private bool HasEmptyRootSpanAfterNestedSpan(AsyncProfilerCallStack callStack, AsyncProfilerCallStack nestedCallStack)
+        /// <summary>
+        /// Requires a root span with no physical frames immediately after the nested dispatch's physical span.
+        /// A fully completed root span holds only its completed logical frames.
+        /// </summary>
+        private bool HasCompletedRootSpanAfterNestedSpan(AsyncProfilerCallStack callStack, AsyncProfilerCallStack nestedCallStack)
         {
             for (int i = 0; i < m_segmentPlacements.Count; i++)
             {
                 AsyncProfilerCallStackPlacement rootPlacement = m_segmentPlacements[i];
-                bool hasEmptyRootSpan =
+                bool hasCompletedRootSpan =
                     ReferenceEquals(rootPlacement.CallStack, callStack) &&
-                    rootPlacement.LeafIndex == rootPlacement.RootIndexExclusive;
-                if (!hasEmptyRootSpan)
+                    (rootPlacement.FullyCompleted || rootPlacement.LeafIndex == rootPlacement.RootIndexExclusive);
+                if (!hasCompletedRootSpan)
                 {
                     continue;
                 }
@@ -640,6 +644,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// Trims completed frames at child creation only when both method and exception completion observations
         /// exist for the parent's process, kind, and configuration epoch. Otherwise, replays the captured frames.
         /// When trimming is available, the first remaining V1 parent frame displays inferred state <c>-1</c>.
+        /// Parent frames are always named with an <c>[Async V1 parent]</c> or <c>[Async V2 parent]</c> prefix.
         /// Captured states and IPs are unchanged. Applied by the host, not by standalone <see cref="Transform"/> calls.
         /// </summary>
         public bool EnableParentContexts { get; set; }

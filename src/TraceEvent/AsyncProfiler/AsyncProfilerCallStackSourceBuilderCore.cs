@@ -567,21 +567,10 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 caller = m_outputStackSource.GetCallerIndex(m_outputStackSource.GetCallStack(physicalRoot, root));
             }
 
-            AsyncProfilerStitchedFrame rootwardFrame = default;
-            bool hasRootwardFrame = false;
-
             for (int i = m_stitchedFrames.Count - 1; i >= 0; i--)
             {
-                AsyncProfilerStitchedFrame currentFrame = m_stitchedFrames[i];
-                if (hasRootwardFrame && ShouldEmitContextTransition(rootwardFrame, currentFrame))
-                {
-                    caller = m_outputStackSource.Interner.CallStackIntern(InternAsyncContextTransitionFrame(), caller);
-                }
-
-                StackSourceFrameIndex frame = InternStitchedFrame(currentFrame, processIndex);
+                StackSourceFrameIndex frame = InternStitchedFrame(m_stitchedFrames[i], processIndex);
                 caller = m_outputStackSource.Interner.CallStackIntern(frame, caller);
-                rootwardFrame = currentFrame;
-                hasRootwardFrame = true;
             }
 
             return caller;
@@ -710,7 +699,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
             int identityTag = m_outputStackSource.NextAsyncProfilerCallStackFrameIdentityTag();
             bool annotate = parentContext || annotateActive;
-            string prefix = annotate ? GetAnnotationPrefix(kind) : string.Empty;
+            string prefix = annotate ? GetAnnotationPrefix(kind, parentContext) : string.Empty;
             int? labelState = annotate ? GetPresentationState(frame.Origin, state) : null;
             StackSourceFrameIndex asyncFrame = InternAsyncFrameName(frame, identityTag, prefix, labelState, instructionPointer);
 
@@ -729,7 +718,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                     current,
                     frame.IsStateMachineBoxCarrier,
                     completing,
-                    completionUnwind));
+                    completionUnwind,
+                    frame.Origin == AsyncProfilerStitchedFrameOrigin.AsyncCompleted));
 
             return asyncFrame;
         }
@@ -739,7 +729,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             return origin switch
             {
-                AsyncProfilerStitchedFrameOrigin.V1CompletedBody or AsyncProfilerStitchedFrameOrigin.V1CompletionReturn => -2,
+                AsyncProfilerStitchedFrameOrigin.V1CompletedBody or AsyncProfilerStitchedFrameOrigin.V1CompletionReturn or
+                    AsyncProfilerStitchedFrameOrigin.AsyncCompleted => -2,
                 AsyncProfilerStitchedFrameOrigin.AsyncCurrent or AsyncProfilerStitchedFrameOrigin.AsyncContextParentCurrent => -1,
                 _ => capturedState,
             };
@@ -798,53 +789,10 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             return m_outputStackSource.Interner.FrameIntern(physicalFrame, string.Empty, identityTag);
         }
 
-        private static string GetAnnotationPrefix(AsyncCallstackKind kind)
+        private static string GetAnnotationPrefix(AsyncCallstackKind kind, bool parentContext)
         {
             string version = kind == AsyncCallstackKind.StateMachineAsync ? "V1" : "V2";
-            return "[Async " + version + "] ";
-        }
-
-        private StackSourceFrameIndex InternAsyncContextTransitionFrame()
-        {
-            if (m_asyncContextTransitionFrame == StackSourceFrameIndex.Invalid)
-            {
-                m_asyncContextTransitionFrame = m_outputStackSource.Interner.FrameIntern("[Async resumed parent context]");
-            }
-
-            return m_asyncContextTransitionFrame;
-        }
-
-        private static bool ShouldEmitContextTransition(AsyncProfilerStitchedFrame rootwardFrame, AsyncProfilerStitchedFrame leafwardFrame)
-        {
-            if (SameContext(rootwardFrame, leafwardFrame))
-            {
-                return false;
-            }
-
-            return rootwardFrame.ContextKind == AsyncProfilerStitchedFrameContextKind.ParentContext ||
-                   leafwardFrame.ContextKind == AsyncProfilerStitchedFrameContextKind.ParentContext;
-        }
-
-        private static bool SameContext(AsyncProfilerStitchedFrame left, AsyncProfilerStitchedFrame right)
-        {
-            if (left.ContextKind != right.ContextKind)
-            {
-                return false;
-            }
-
-            if (ReferenceEquals(left.Context, right.Context))
-            {
-                return true;
-            }
-
-            if (left.Context == null || right.Context == null)
-            {
-                return false;
-            }
-
-            return left.Context.Thread.Equals(right.Context.Thread) &&
-                left.Context.DispatcherId == right.Context.DispatcherId &&
-                left.Context.StartQpc == right.Context.StartQpc;
+            return parentContext ? "[Async " + version + " parent] " : "[Async " + version + "] ";
         }
 
         private readonly struct CallStackSourceFrameIdentity : IEquatable<CallStackSourceFrameIdentity>
@@ -987,7 +935,6 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         private Dictionary<CodeAddressIndex, StackSourceFrameIndex> m_logicalSyncFrameByCodeAddress;
         private Dictionary<CallStackSourceFrameIdentity, StackSourceFrameIndex> m_frameByIdentity;
         private StackSourceFrameIndex m_asyncInfrastructureFrame = StackSourceFrameIndex.Invalid;
-        private StackSourceFrameIndex m_asyncContextTransitionFrame = StackSourceFrameIndex.Invalid;
         private Func<TraceEvent, TraceThread, StackSourceCallStackIndex> m_rootFactory;
 
         #endregion

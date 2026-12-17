@@ -29,7 +29,8 @@ namespace Microsoft.Diagnostics.Tracing.Stacks
             bool isCurrent,
             bool isStateMachineBoxCarrier,
             bool isCompleting,
-            bool isCompletionUnwind)
+            bool isCompletionUnwind,
+            bool isCompleted = false)
         {
             Kind = kind;
             ProcessIndex = processIndex;
@@ -43,6 +44,7 @@ namespace Microsoft.Diagnostics.Tracing.Stacks
             IsStateMachineBoxCarrier = isStateMachineBoxCarrier;
             IsCompleting = isCompleting;
             IsCompletionUnwind = isCompletionUnwind;
+            IsCompleted = isCompleted;
         }
 
         /// <summary>The async-profiler call-stack kind.</summary>
@@ -103,6 +105,11 @@ namespace Microsoft.Diagnostics.Tracing.Stacks
         /// <summary>True when verified physical return-unwind work is attributed to the logical root of a fully
         /// completed V1 call stack. Displays inferred state -2 without claiming physical root-body execution.</summary>
         public bool IsCompletionUnwind { get; }
+
+        /// <summary>True for a logical frame of a fully completed enclosing V1 or V2 call stack whose completion
+        /// resumed the inner call stack, for example a WhenAll child that completed the awaited task. Its body has
+        /// returned. Annotated presentation uses inferred state -2.</summary>
+        public bool IsCompleted { get; }
     }
 
     /// <summary>
