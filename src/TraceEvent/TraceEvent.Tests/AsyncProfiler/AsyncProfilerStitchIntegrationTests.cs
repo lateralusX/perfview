@@ -822,6 +822,96 @@ namespace TraceEventTests
             scenario.AssertProductionStitch();
         }
 
+        /// <summary>
+        /// A capture with segments of only one kind still stitches that kind's levels when the physical stack
+        /// alternates V1 and V2 dispatchers; levels of the other kind, including their dispatchers, stay physical.
+        /// </summary>
+        [Theory]
+        [InlineData("V2,V1", (int)AsyncCallstackKind.RuntimeAsync)]
+        [InlineData("V2,V1", (int)AsyncCallstackKind.StateMachineAsync)]
+        [InlineData("V1,V2", (int)AsyncCallstackKind.RuntimeAsync)]
+        [InlineData("V1,V2", (int)AsyncCallstackKind.StateMachineAsync)]
+        [InlineData("V2,V1,V2", (int)AsyncCallstackKind.RuntimeAsync)]
+        [InlineData("V2,V1,V2", (int)AsyncCallstackKind.StateMachineAsync)]
+        [InlineData("V1,V2,V1", (int)AsyncCallstackKind.RuntimeAsync)]
+        [InlineData("V1,V2,V1", (int)AsyncCallstackKind.StateMachineAsync)]
+        public void MixedPhysicalStack_SingleKindSegments_LeaveOtherKindPhysical(
+            string leafToRootKinds, int segmentKindValue)
+        {
+            var segmentKind = (AsyncCallstackKind)segmentKindValue;
+            AsyncCallstackKind[] kinds = leafToRootKinds.Split(',')
+                .Select(kind => kind == "V1" ? AsyncCallstackKind.StateMachineAsync : AsyncCallstackKind.RuntimeAsync)
+                .ToArray();
+            Frame v1LeafTransition = Frame.CoreLib(
+                "System.Threading.ExecutionContext.RunInternal", "KnownV1LeafTransition");
+            Frame v1RootInfrastructure = Frame.CoreLib(
+                "System.Runtime.CompilerServices.AsyncTaskMethodBuilder+AsyncProfilerAsyncStateMachineBox.InstrumentedMoveNext",
+                "KnownV1RootInfrastructure");
+
+            Frame leafWork = Frame.App("Scenario.LeafWork");
+            var sync = new List<Frame> { leafWork };
+            var expected = new List<Frame> { leafWork };
+            var segments = new List<AsyncSegment>();
+            for (int level = 0; level < kinds.Length; level++)
+            {
+                bool isV1 = kinds[level] == AsyncCallstackKind.StateMachineAsync;
+                Frame identity = isV1
+                    ? Frame.App($"Scenario+<Level{level}V1Async>d__{level}.MoveNext")
+                    : Frame.App($"Scenario.Level{level}V2Async");
+                Frame current = isV1 ? identity.Logical($"Scenario.Level{level}V1Async") : identity;
+                Frame parent = isV1
+                    ? Frame.App($"Scenario+<Level{level}V1ParentAsync>d__{level + 10}.MoveNext")
+                        .Logical($"Scenario.Level{level}V1ParentAsync")
+                    : Frame.App($"Scenario.Level{level}V2ParentAsync");
+
+                sync.Add(identity);
+                AddSyntheticDispatcher(sync, kinds[level], v1LeafTransition, v1RootInfrastructure);
+                if (kinds[level] == segmentKind)
+                {
+                    expected.Add(current);
+                    expected.Add(parent);
+                    segments.Insert(0, isV1
+                        ? AsyncSegment.StateMachine(current, parent)
+                        : AsyncSegment.Runtime(current, parent));
+                }
+                else
+                {
+                    expected.Add(identity);
+                    AddSyntheticDispatcher(expected, kinds[level], v1LeafTransition, v1RootInfrastructure);
+                }
+
+                if (level < kinds.Length - 1)
+                {
+                    Frame bridge = Frame.App($"Scenario.Bridge{level}");
+                    sync.Add(bridge);
+                    expected.Add(bridge);
+                }
+            }
+
+            sync.Add(Frame.ThreadPoolDispatch);
+            sync.Add(Frame.WorkerThreadStart);
+            expected.Add(Frame.ThreadPoolDispatch);
+            expected.Add(Frame.WorkerThreadStart);
+
+            bool segmentsAreV1 = segmentKind == AsyncCallstackKind.StateMachineAsync;
+            int segmentCount = segments.Count;
+            var scenario = new StitchScenario
+            {
+                Sync = sync.ToArray(),
+                AsyncSegments = segments.ToArray(),
+                ExpectedStitched = expected.ToArray(),
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 2 * segmentCount,
+                    V1InlineFallbackUsed = segmentsAreV1 ? 2 * segmentCount : 0,
+                    V1InfrastructureFramesCollapsed = segmentsAreV1 ? 2 * segmentCount : 0,
+                    V2InfrastructureFramesCollapsed = segmentsAreV1 ? 0 : 4 * segmentCount,
+                },
+            };
+
+            scenario.AssertProductionStitch();
+        }
+
         [Theory]
         [InlineData((int)AsyncCallstackKind.RuntimeAsync, (int)AsyncCallstackKind.RuntimeAsync, -1)]
         [InlineData((int)AsyncCallstackKind.RuntimeAsync, (int)AsyncCallstackKind.RuntimeAsync, 0)]
