@@ -411,13 +411,45 @@ namespace TraceEventTests
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void V1ExceptionMachinery_FoldsFaultedContinuationStepWithoutCallStackContext(bool interrupted)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void V1ExceptionMachinery_FoldsFaultedContinuationStepWithoutCallStackContext(bool interrupted, bool faultedV2Task)
         {
             // Frames without an active call stack cannot use verified dispatch spans, so only the fault-span rule can
             // fold TrySetException between RunContinuations and the faulted builder. A different leafward frame keeps it.
+            // When the V2 task faults too, its own faulted hop sits leafward of the dispatch pair and must fold with it.
             StitchScenario scenario = CreateV1ExceptionMachineryScenario(inline: true, resumedByV2Dispatch: true);
+            if (faultedV2Task)
+            {
+                scenario.ConfigureTraceLog = log => ConfigureCapturedRuntime(log, "12.0.0");
+                const string box = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1[System.Int64,Scenario+<CallerAsync>d__7]";
+                const string profilerBox = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncProfilerAsyncStateMachineBox`1[System.Int64,Scenario+<CallerAsync>d__7]";
+                Frame[] faultedHop =
+                {
+                    Frame.App("Scenario+<CallerAsync>d__7.MoveNext"),
+                    Frame.CoreLib(box + ".ExecutionContextCallback(System.Object)", "Caller.ExecutionContextCallback"),
+                    Frame.CoreLib("System.Threading.ExecutionContext.RunInternal", "Caller.RunInternal"),
+                    Frame.CoreLib(box + ".MoveNext(class System.Threading.Thread,value class Flags)", "Caller.BoxMoveNextFlags"),
+                    Frame.CoreLib(profilerBox + ".MoveNextAsDispatcher(class System.Threading.Thread,value class Flags)", "Caller.MoveNextAsDispatcher"),
+                    Frame.CoreLib(profilerBox + ".InstrumentedMoveNext(class System.Threading.Thread,value class Flags)", "Caller.InstrumentedMoveNext"),
+                    Frame.CoreLib(box + ".MoveNext(class System.Threading.Thread)", "Caller.BoxMoveNextThread"),
+                    Frame.CoreLib(box + ".MoveNext()", "Caller.BoxMoveNext"),
+                    Frame.CoreLib("System.Threading.Tasks.AwaitTaskContinuation.RunOrScheduleAction", "Continuation.Run"),
+                    Frame.CoreLib("System.Threading.Tasks.Task.RunContinuations", "Task.RunContinuations"),
+                    Frame.CoreLib("System.Threading.Tasks.Task.TrySetException(System.Object)", "Task.TrySetException"),
+                };
+                Func<Frame[], Frame[]> insertHop = stack =>
+                {
+                    int pair = Array.IndexOf(stack, Frame.V2InstrumentedDispatch);
+                    Assert.True(pair > 0);
+                    return stack.Take(pair).Concat(faultedHop).Concat(stack.Skip(pair)).ToArray();
+                };
+                scenario.Sync = insertHop(scenario.Sync);
+                scenario.ExpectedWithoutInfrastructureCleanup = insertHop(scenario.ExpectedWithoutInfrastructureCleanup.ToArray());
+                scenario.ExpectedWithoutNormalization = insertHop(scenario.ExpectedWithoutNormalization.ToArray());
+            }
+
             scenario.EnableInfrastructureCleanup = false;
             scenario.ExpectedStitched = scenario.ExpectedWithoutInfrastructureCleanup.ToArray();
             scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = 0;
@@ -432,6 +464,11 @@ namespace TraceEventTests
                         new AsyncProfilerStitchSyncFrame(frame.CodeAddress, frame.Method, frame.SyncClassification), context: null)
                     : frame).ToList();
                 int step = frames.FindIndex(frame => isStep(frame));
+                if (faultedV2Task)
+                {
+                    step = frames.FindIndex(step + 1, frame => isStep(frame));
+                }
+
                 Assert.True(step > 0);
                 if (interrupted)
                 {
@@ -1439,6 +1476,7 @@ namespace TraceEventTests
             scenario.ExpectedStitched = new[] { box.DispatcherFrames() }
                 .Concat(scenario.ExpectedStitched.Skip(2)).ToArray();
             scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = 20;
+            scenario.ExpectedDiagnostics.ProfilerEnvelopeFramesCollapsed = 4;
             scenario.AssertProductionStitch();
         }
 
@@ -1631,15 +1669,14 @@ namespace TraceEventTests
             bool includePlacement = true, Func<CodeAddressIndex, AsyncProfilerRuntimeSupport> supportResolver = null)
         {
             AsyncProfilerCallStack callStack = Assert.Single(context.Segments);
-            CodeAddressIndex dispatch = Enumerable.Range(0, context.TraceLog.CodeAddresses.Count)
-                .Select(i => (CodeAddressIndex)i).Single(ca =>
-                    context.ClassifyBoundary(ca).Kind == AsyncProfilerCallStackStitchBoundaryKind.V1Dispatcher);
             return new AsyncProfilerCallStackTransformState(
                 context.TraceLog, context.Segments, context.TimestampQpc, context.ClassifyBoundary,
                 context.StitchingState.Copy(),                 new AsyncProfilerCallStackDiagnostics(), frames,
                 runtimeSupportResolver: supportResolver,
                 segmentPlacements: includePlacement
-                    ? new[] { new AsyncProfilerCallStackPlacement(callStack, 0, frames.Count, dispatch: dispatch) } : null);
+                    ? new[] { new AsyncProfilerCallStackPlacement(callStack, 0, frames.Count, dispatch: Enumerable.Range(0, context.TraceLog.CodeAddresses.Count)
+                        .Select(i => (CodeAddressIndex)i).Single(ca =>
+                            context.ClassifyBoundary(ca).Kind == AsyncProfilerCallStackStitchBoundaryKind.V1Dispatcher)) } : null);
         }
 
         private static StitchScenario CreateV1ExceptionMachineryScenario(bool inline, bool resumedByV2Dispatch = false)

@@ -197,12 +197,31 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             List<AsyncProfilerStitchedFrame> frames = context.Frames;
             for (int anchor = 0; anchor + 1 < frames.Count; anchor++)
             {
-                if (!IsV2CallStackMarker(frames[anchor]) && !IsUnownedV2DispatchPairEnd(context, anchor))
+                bool marker = IsV2CallStackMarker(frames[anchor]);
+                if (!marker && !IsUnownedV2DispatchPairEnd(context, anchor))
                 {
                     continue;
                 }
 
                 RemoveV2CompletedDispatchHandoffs(context, anchor);
+                if (marker)
+                {
+                    continue;
+                }
+
+                // The rootmost completed task's hop, run by a completer other than a V2 dispatch (for example a
+                // WhenAll promise or a V1 builder), folds into the raw pair too; the completer stays visible. A marker's
+                // hop is folded later, after the stitcher's own markers are final. A faulted hop stays: the completer's
+                // fault-handling grouping folds it together with the faulted task's own completion further leafward.
+                int start = anchor + 1;
+                int hopLength = MatchV2CompletedTaskContinuationHopWithCompleter(context, start);
+                if (hopLength != 0 &&
+                    frames[start + hopLength - 1].SyncFrameKind != AsyncProfilerStitchSyncFrameKind.FaultHandling &&
+                    HasSameRuntimeOwner(context, frames[anchor], frames[start]))
+                {
+                    frames.RemoveRange(start, hopLength);
+                    context.Diagnostics.AsyncInfrastructureFramesCollapsed += hopLength;
+                }
             }
         }
 
@@ -216,7 +235,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 AsyncProfilerRuntimeSequenceMatch handoff =
                     context.MatchRuntimeSequence(AsyncProfilerRuntimeSequenceKind.V2CompletedDispatchHandoff, start, frames.Count);
                 if (!handoff.IsMatch ||
-                    frames[start].Context != null ||
+                    HasV2Owner(frames[start]) ||
                     !HasSameMachineryOwner(context, start, handoff.Length) ||
                     !HasSameRuntimeOwner(context, frames[anchor], frames[start]))
                 {
@@ -238,7 +257,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             List<AsyncProfilerStitchedFrame> frames = context.Frames;
             AsyncProfilerRuntimeSequenceMatch handoff =
                 context.MatchRuntimeSequence(AsyncProfilerRuntimeSequenceKind.V2CompletedDispatchHandoff, start, frames.Count);
-            if (!handoff.IsMatch || frames[start].Context != null || !HasSameMachineryOwner(context, start, handoff.Length))
+            if (!handoff.IsMatch || HasV2Owner(frames[start]) || !HasSameMachineryOwner(context, start, handoff.Length))
             {
                 return false;
             }
@@ -277,25 +296,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                     continue;
                 }
 
-                AsyncProfilerRuntimeSequenceMatch hop =
-                    context.MatchRuntimeSequence(AsyncProfilerRuntimeSequenceKind.V2CompletedTaskContinuationHop, start, frames.Count);
-                int hopLength = hop.Length;
-                if (hop.IsMatch && start + hopLength < frames.Count)
-                {
-                    // A returned Task.Run body's execution frames only relay to the continuations; fold them with the hop.
-                    hopLength += context.GetRuntimeSupport(frames[start + hopLength].CodeAddress)
-                        .GetCompletedTaskExecutionLength(context, start + hopLength, frames.Count);
-                }
-
-                // The completer must be resolved runtime code with the hop's owner; an application, foreign or
-                // unresolved completer leaves the stack unchanged.
-                int completer = start + hopLength;
-                if (!hop.IsMatch ||
-                    completer >= frames.Count ||
-                    frames[start].Context != null ||
-                    frames[completer].Method == MethodIndex.Invalid ||
-                    !HasSameMachineryOwner(context, start, hopLength + 1) ||
-                    (marker && !HasSameRuntimeOwner(context, frames[anchor], frames[start])))
+                int hopLength = MatchV2CompletedTaskContinuationHopWithCompleter(context, start);
+                if (hopLength == 0 || (marker && !HasSameRuntimeOwner(context, frames[anchor], frames[start])))
                 {
                     continue;
                 }
@@ -312,6 +314,38 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                     anchor = start;
                 }
             }
+        }
+
+        /// <summary>
+        /// Returns the length of the completed task continuation hop at <paramref name="start"/> (see
+        /// <see cref="CollapseV2CompletedTaskContinuationHops"/>), or 0. The hop must belong to no V2 call stack, and
+        /// its completer must be resolved runtime code with the hop's owner; an application, foreign or unresolved
+        /// completer leaves the stack unchanged.
+        /// </summary>
+        private static int MatchV2CompletedTaskContinuationHopWithCompleter(AsyncProfilerCallStackTransformState context, int start)
+        {
+            List<AsyncProfilerStitchedFrame> frames = context.Frames;
+            AsyncProfilerRuntimeSequenceMatch hop =
+                context.MatchRuntimeSequence(AsyncProfilerRuntimeSequenceKind.V2CompletedTaskContinuationHop, start, frames.Count);
+            if (!hop.IsMatch)
+            {
+                return 0;
+            }
+
+            int hopLength = hop.Length;
+            if (start + hopLength < frames.Count)
+            {
+                // A returned Task.Run body's execution frames only relay to the continuations; fold them with the hop.
+                hopLength += context.GetRuntimeSupport(frames[start + hopLength].CodeAddress)
+                    .GetCompletedTaskExecutionLength(context, start + hopLength, frames.Count);
+            }
+
+            int completer = start + hopLength;
+            return completer < frames.Count &&
+                !HasV2Owner(frames[start]) &&
+                frames[completer].Method != MethodIndex.Invalid &&
+                HasSameMachineryOwner(context, start, hopLength + 1)
+                ? hopLength : 0;
         }
 
         private static bool IsLogicalV2Frame(AsyncProfilerStitchedFrame frame) =>
@@ -342,7 +376,15 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         private static bool IsUnownedRawFrame(AsyncProfilerStitchedFrame frame) =>
             frame.Origin == AsyncProfilerStitchedFrameOrigin.Sync &&
             frame.Presentation == AsyncProfilerStitchedFramePresentation.Native &&
-            frame.Context == null;
+            !HasV2Owner(frame);
+
+        /// <summary>
+        /// Checks whether <paramref name="frame"/> belongs to a V2 call stack. A completed V2 task's dispatch and
+        /// continuation frames belong to no V2 call stack, but carry the context of an enclosing V1 call stack that
+        /// completed the task inline.
+        /// </summary>
+        private static bool HasV2Owner(AsyncProfilerStitchedFrame frame) =>
+            frame.Context != null && frame.Context.Frames.Kind == AsyncCallstackKind.RuntimeAsync;
 
         private static bool IsV2CallStackMarker(AsyncProfilerStitchedFrame frame) =>
             frame.Origin == AsyncProfilerStitchedFrameOrigin.Sync &&

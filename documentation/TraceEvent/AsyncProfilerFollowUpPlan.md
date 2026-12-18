@@ -98,8 +98,8 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | R1 | Dispatcher-less V1 box resume race | runtime | S | - | runtime review | Open |
 | R2 | Await edge event (id 24) | runtime | L | - | design approved; runtime review | Open |
 | R3 | Verify TPL / activity-ID flow for V2 | runtime | M | - | - | Open |
-| R4 | One wrapper reset per crossed 32-slot boundary on V2 unwind | runtime (+ perfview test/doc) | S | - | runtime review | In PR: dotnet/runtime#139348 (perfview test added) |
-| R5 | Clarify manifest schema-version comment | runtime | XS | - | - | In PR: dotnet/runtime#139348 |
+| R4 | One wrapper reset per crossed 32-slot boundary on V2 unwind | runtime (+ perfview test/doc) | S | - | runtime review | Done: dotnet/runtime#139348 merged (perfview test added) |
+| R5 | Clarify manifest schema-version comment | runtime | XS | - | - | Done: dotnet/runtime#139348 merged |
 | U1 | TraceLog borrowed user stack (U+K+U) | perfview TraceLog | M | - | - | Open |
 | U2 | Post-unload placeholder module shadows CoreLib | perfview TraceLog | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
@@ -190,9 +190,9 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 - **Output.** A short report: which events fire for V2, and whether the activity path matches V1. This is the input for X3.
 
 ### R4 - Emit one wrapper reset per crossed 32-slot boundary on a V2 exception unwind
-- **Status.** In PR: dotnet/runtime#139348 (runtime fix + `RuntimeAsync_WrapperIndexUnwindEmitsResetPerCrossedBoundary`).
-  The perfview regression test `WrapperResets_AtSameTimestamp_AreEachCounted` is added. Remaining after merge: update the
-  `AsyncProfiler.md` Limitations bullet with the first fixed runtime version.
+- **Status.** Done. dotnet/runtime#139348 merged 2026-12-18 (runtime fix +
+  `RuntimeAsync_WrapperIndexUnwindEmitsResetPerCrossedBoundary`), first in .NET 12. The perfview regression test
+  `WrapperResets_AtSameTimestamp_AreEachCounted` is added, and the `AsyncProfiler.md` Limitations bullet names the fix.
 - **Background.** V2 continuations run through 32 rotating continuation-wrapper methods (`Continuation_Wrapper_0..31`).
   Each completed frame advances the thread's continuation index by one, and the runtime emits
   `ResetAsyncContinuationWrapperIndex` (event id 21) each time the index crosses a 32-slot boundary. Without
@@ -222,7 +222,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
   crossed. Keep the existing unwind tests green.
 
 ### R5 - Clarify the manifest schema-version comment
-- **Status.** In PR: dotnet/runtime#139348 (together with R4).
+- **Status.** Done. dotnet/runtime#139348 merged 2026-12-18 (together with R4).
 - **Problem.** The comment above `EventManifestEntry` (runtime `AsyncProfiler.cs` ~52-57) says "Bumping an entry's Version
   signals any schema change". TraceEvent implements a narrower contract (see `AsyncProfiler.md`, "Forward compatibility"):
   appending fields at the end of a record keeps its version, a version bump means an incompatible change, and TraceEvent
@@ -354,12 +354,22 @@ ownership/layout guards. Default and structural views change only where stated. 
       disabled for the whole sample. The `b__4_0` adapter and the `SignalCompletion`/`SetResult` relay then stayed raw below a
       same-owner marker. They now fold when the marker, the adapter, the relay and the completed V1 frame all belong to one call stack.
       EventPipe MinOpts cleanup view: 59 (V1) and 58 (V2) samples fold. No other frames change, and fullopt is unchanged.
+  - F1d done:
+    - Completed V2 cascades under a V1 call stack fold. A V2 dispatch pair with no owner, and the completed-task hop leafward of it
+      (`ExecuteDirectly`/`RuntimeAsyncTaskContinuation.Execute` or `RunContinuations` and its completer), fold into
+      `[Async infrastructure frames]`. Folds never cross a logical frame; `WhenAllPromise.Invoke` and `RunOrScheduleAction` stay visible.
+    - A faulted hop (ending in `TrySetException`) before a V1 builder `SetException` is not folded by this pass. It marks the start of
+      the fault span, and the fault-span rule folds it later.
+    - EventPipe MinOpts cleanup view: `ExecuteDirectly` frames drop from 11329 to 7485 (V1) and 60928 to 57471 (V2). No application
+      frames are lost in any capture, and no `TrySetException` frames become visible. `check_stacks` WRONG is 0, except 2 pre-existing
+      in v1-parentmask. The pre-existing WRONG in v1-fullopt is gone.
   - Open:
-    - F1d: collapse repeated V2 `ExecuteDirectly`/`Execute` pairs.
-    - Unstitched fullopt relays with no call stack context (overlaps F3(c)).
     - Make the unambiguous-stitching gate (`FindBoundedAsyncInfrastructureStart` and the reentrant handoff pass) per call stack
       instead of per sample. Then an ambiguous completion in one call stack no longer disables grouping for the other call stacks.
       This would replace the narrow relay fold above.
+  - Closed by design: unstitched fullopt relays with no call stack context (60 V1 / 27 V2 cleanup-view samples, e.g. a
+    timer resume `RunContinuations -> TrySetResult -> DelayPromise.CompleteTimedOut`). Samples without a segment keep the
+    sync stack verbatim, so their relays stay visible.
 
 ### F2 - V1 completion proof without CompleteMethod events
 - **Problem.** Under the minimal mask (no CompleteMethod), `InferV1CompletedFrameCount` (stitcher, ~1736) counts a completing

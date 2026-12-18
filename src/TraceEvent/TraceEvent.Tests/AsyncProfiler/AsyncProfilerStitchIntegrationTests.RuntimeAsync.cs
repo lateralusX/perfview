@@ -590,6 +590,77 @@ namespace TraceEventTests
             }.AssertProductionStitch();
         }
 
+        /// <summary>
+        /// A V1 call stack completes a task that resumes a cascade of V2 tasks inline, and every V2 task completes, so
+        /// no V2 call stack is active and the raw leaf dispatch pair anchors the fold. The V2 frames carry the enclosing V1
+        /// context, but belong to no V2 call stack: each completed task's hop and dispatch folds into the neighbouring
+        /// marker, while the WhenAll relay and an application completer stay visible.
+        /// </summary>
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void RuntimeAsync_CompletedCascadeUnderV1CallStack_IsFoldedIntoDispatchMarkers(bool unoptimized, bool applicationCompleter)
+        {
+            Frame[] bridge = unoptimized ? V2TaskContinuationBridge() : new Frame[0];
+            Frame run = Frame.CoreLib("System.Threading.Tasks.Task.RunContinuations(class System.Object)", "Task.RunContinuations");
+            Frame[] stages = unoptimized ? TaskCompletionStages(1) : new Frame[0];
+            Frame result = Frame.CoreLib("System.Threading.Tasks.Task`1[System.Int64].TrySetResult(!0)", "Task.TrySetResult");
+            Frame[] hop = bridge.Concat(new[] { run }).Concat(stages).Concat(new[] { result }).ToArray();
+            Frame[] pair = { Frame.V2InstrumentedDispatch, Frame.V2Dispatch };
+            Frame whenAll = Frame.CoreLib(
+                "System.Threading.Tasks.Task+WhenAllPromise`1[System.__Canon].Invoke(class System.Threading.Tasks.Task)", "WhenAllPromise.Invoke");
+            Frame runOrQueue = Frame.CoreLib(
+                "System.Threading.Tasks.Task.RunOrQueueCompletionAction(class System.Threading.Tasks.ITaskCompletionAction,bool)",
+                "Task.RunOrQueueCompletionAction");
+            Frame[] builder = applicationCompleter ? new Frame[0] : new[]
+            {
+                Frame.CoreLib("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.__Canon].SetExistingTaskResult(class System.Threading.Tasks.Task`1<!0>,!0)",
+                    "Builder.SetExistingTaskResult"),
+                Frame.CoreLib("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.__Canon].SetResult(!0)", "Builder.SetResult"),
+            };
+            Frame leaf = Frame.Library("coreclr", "MethodDesc.PrepareCode", "NativeWork");
+            Frame identity = Frame.App("Scenario+<OuterAsync>d__1.MoveNext");
+            Frame current = identity.Logical("Scenario.OuterAsync");
+            Frame parent = Frame.App("Scenario+<ParentAsync>d__2.MoveNext").Logical("Scenario.ParentAsync");
+            Frame[] root = { Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+
+            // Leaf-to-root: the sampled dispatch, one completed dispatch handoff, a completed hop into the WhenAll relay,
+            // the relay's completion of the next dispatch, and that task's completed hop into the V1 completer.
+            Frame[] completed = new[] { leaf }.Concat(pair).Concat(hop).Concat(pair).Concat(hop)
+                .Concat(new[] { whenAll, runOrQueue }).Concat(hop.Skip(bridge.Length)).Concat(pair).Concat(hop).Concat(builder).ToArray();
+            var sync = new List<Frame>(completed) { identity };
+            AddSyntheticDispatcher(sync, AsyncCallstackKind.StateMachineAsync,
+                Frame.CoreLib("System.Threading.ExecutionContext.RunInternal", "KnownV1LeafTransition"),
+                Frame.CoreLib("System.Runtime.CompilerServices.AsyncTaskMethodBuilder+AsyncProfilerAsyncStateMachineBox.InstrumentedMoveNext",
+                    "KnownV1RootInfrastructure"));
+            sync.AddRange(root);
+
+            Frame[] relayGroup = applicationCompleter
+                ? new[] { run.DispatcherFrames() }.Concat(bridge).Concat(new[] { run.DispatcherFrames() }).ToArray()
+                : new[] { run.DispatcherFrames() };
+            int folded = completed.Length - 3 - (applicationCompleter ? bridge.Length : 0);
+            new StitchScenario
+            {
+                Sync = sync.ToArray(),
+                AsyncSegments = new[] { AsyncSegment.StateMachine(current, parent) },
+                EnableInfrastructureCleanup = true,
+                VerifySampleWeights = true,
+                ConfigureTraceLog = log => ConfigureCapturedRuntime(log, "12.0.0"),
+                ExpectedStitched = new[] { leaf, pair[0].DispatcherFrames(), whenAll, runOrQueue }
+                    .Concat(relayGroup).Concat(new[] { current, parent }).Concat(root).ToArray(),
+                ExpectedWithoutInfrastructureCleanup = completed.Concat(new[] { current, parent }).Concat(root).ToArray(),
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 2,
+                    V1InlineFallbackUsed = 2,
+                    V1InfrastructureFramesCollapsed = 2,
+                    AsyncInfrastructureFramesCollapsed = folded * 2,
+                    ProfilerEnvelopeFramesCollapsed = bridge.Length * (applicationCompleter ? 2 : 1) * 2,
+                },
+            }.AssertProductionStitch();
+        }
+
         [Fact]
         public void RuntimeAsync_TaskContinuationHopWithoutCompleter_IsNotFolded()
         {

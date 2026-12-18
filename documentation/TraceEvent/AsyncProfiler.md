@@ -503,8 +503,9 @@ called reentrantly.
   reset each time. An exception that unwinds more than 32 frames at once
   can cross two boundaries but records only one reset, so later samples
   in that call stack can show already-unwound methods as callers. Such
-  deep unwinds are rare. A runtime fix to record one reset per crossed
-  boundary is planned. To avoid the issue, enable both the V2
+  deep unwinds are rare. Runtimes that include dotnet/runtime#139348
+  (.NET 12) record one reset per crossed boundary. On earlier runtimes,
+  to avoid the issue, enable both the V2
   method-completion and V2 exception-unwind events: once method-completion
   events are observed, progress is counted from the recorded events, and
   without unwind events the unwound methods are not counted.
