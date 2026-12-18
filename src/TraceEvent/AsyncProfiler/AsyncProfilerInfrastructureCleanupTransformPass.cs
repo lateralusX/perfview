@@ -212,14 +212,22 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
                 AsyncProfilerRuntimeSequenceMatch hop =
                     context.MatchRuntimeSequence(AsyncProfilerRuntimeSequenceKind.V2CompletedTaskContinuationHop, start, frames.Count);
+                int hopLength = hop.Length;
+                if (hop.IsMatch && start + hopLength < frames.Count)
+                {
+                    // A returned Task.Run body's execution frames only relay to the continuations; fold them with the hop.
+                    hopLength += context.GetRuntimeSupport(frames[start + hopLength].CodeAddress)
+                        .GetCompletedTaskExecutionLength(context, start + hopLength, frames.Count);
+                }
+
                 // The completer must be resolved runtime code with the hop's owner; an application, foreign or
                 // unresolved completer leaves the stack unchanged.
-                int completer = start + hop.Length;
+                int completer = start + hopLength;
                 if (!hop.IsMatch ||
                     completer >= frames.Count ||
                     frames[start].Context != null ||
                     frames[completer].Method == MethodIndex.Invalid ||
-                    !HasSameMachineryOwner(context, start, hop.Length + 1) ||
+                    !HasSameMachineryOwner(context, start, hopLength + 1) ||
                     (marker && !HasSameRuntimeOwner(context, frames[anchor], frames[start])))
                 {
                     continue;
@@ -227,13 +235,13 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
                 if (marker)
                 {
-                    frames.RemoveRange(start, hop.Length);
-                    context.Diagnostics.AsyncInfrastructureFramesCollapsed += hop.Length;
+                    frames.RemoveRange(start, hopLength);
+                    context.Diagnostics.AsyncInfrastructureFramesCollapsed += hopLength;
                 }
                 else
                 {
-                    CollapseMachinerySpan(frames, start, hop.Length);
-                    context.Diagnostics.AsyncInfrastructureFramesCollapsed += hop.Length;
+                    CollapseMachinerySpan(frames, start, hopLength);
+                    context.Diagnostics.AsyncInfrastructureFramesCollapsed += hopLength;
                     anchor = start;
                 }
             }

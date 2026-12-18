@@ -1012,6 +1012,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         // Limits for frames that unoptimized code leaves inside a task continuation hop; optimized code inlines them.
         private const int MaxTaskCompletionInteriorFrames = 6;
         private const int MaxV2TaskContinuationBridgeFrames = 3;
+        private const int MaxTaskExecutionEntryFrames = 3;
 
         /// <summary>Matches Task or value-task-source completion with optional intervening runtime frames.</summary>
         protected virtual AsyncProfilerRuntimeSequenceMatch MatchOptionalTaskCompletion(
@@ -1311,6 +1312,45 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
             return false;
         }
+
+        /// <summary>
+        /// Returns how many frames rootward of a task's RunContinuations, starting at <paramref name="start"/>, belong to
+        /// the execution of a delegate task (such as Task.Run) whose body has returned, or 0. Unoptimized code leaves up
+        /// to <see cref="MaxTaskCompletionInteriorFrames"/> Task-internal completion stages, then ExecuteWithThreadLocal
+        /// and up to <see cref="MaxTaskExecutionEntryFrames"/> of its ExecuteEntryUnsafe, ExecuteEntry or ExecuteDirectly
+        /// callers; optimized code inlines all but ExecuteWithThreadLocal. A running task body (InnerInvoke) or any other
+        /// frame before ExecuteWithThreadLocal leaves the frames visible.
+        /// </summary>
+        internal int GetCompletedTaskExecutionLength(AsyncProfilerCallStackTransformState context, int start, int end)
+        {
+            int threadLocal = start;
+            while (threadLocal < end && threadLocal - start < MaxTaskCompletionInteriorFrames &&
+                !IsTaskFrame(context, threadLocal, RuntimeNames.Task.ExecuteWithThreadLocal) &&
+                IsTaskCompletionInteriorFrame(context, threadLocal) &&
+                !IsTaskFrame(context, threadLocal, RuntimeNames.Task.InnerInvoke) &&
+                !IsTaskExecutionEntryFrame(context, threadLocal))
+            {
+                threadLocal++;
+            }
+
+            if (threadLocal >= end || !IsTaskFrame(context, threadLocal, RuntimeNames.Task.ExecuteWithThreadLocal))
+            {
+                return 0;
+            }
+
+            int entry = threadLocal + 1;
+            while (entry < end && entry - threadLocal <= MaxTaskExecutionEntryFrames && IsTaskExecutionEntryFrame(context, entry))
+            {
+                entry++;
+            }
+
+            return entry - start;
+        }
+
+        private static bool IsTaskExecutionEntryFrame(AsyncProfilerCallStackTransformState context, int index) =>
+            IsTaskFrame(context, index, RuntimeNames.Task.ExecuteDirectly) ||
+            IsTaskFrame(context, index, RuntimeNames.Task.ExecuteEntryUnsafe) ||
+            IsTaskFrame(context, index, RuntimeNames.Task.ExecuteEntry);
 
         /// <summary>Checks by name for a physical Sync frame that is <paramref name="method"/> on Task or Task&lt;T&gt;.</summary>
         private static bool IsTaskFrame(AsyncProfilerCallStackTransformState context, int index, string method)

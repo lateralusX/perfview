@@ -161,6 +161,11 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             public const string AddTaskContinuation = "AddTaskContinuation";
             public const string SetContinuationForAwait = "SetContinuationForAwait";
             public const string UnsafeSetContinuationForAwait = "UnsafeSetContinuationForAwait";
+            public const string ExecuteWithThreadLocal = "ExecuteWithThreadLocal";
+            public const string ExecuteEntryUnsafe = "ExecuteEntryUnsafe";
+            public const string ExecuteEntry = "ExecuteEntry";
+            public const string ExecuteDirectly = "ExecuteDirectly";
+            public const string InnerInvoke = "InnerInvoke";
         }
 
         internal static class TaskCompletionSource

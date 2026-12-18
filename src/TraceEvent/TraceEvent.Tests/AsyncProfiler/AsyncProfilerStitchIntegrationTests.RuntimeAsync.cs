@@ -235,16 +235,50 @@ namespace TraceEventTests
             CreateCompletedV2DispatchScenario(frames, expectedFolded: 0).AssertProductionStitch();
         }
 
-        [Fact]
-        public void RuntimeAsync_TaskContinuationHopThroughCompletionStagesWithoutStep_KeepsStagesVisible()
+        [Theory]
+        [InlineData("optimized", -1)]
+        [InlineData("stages", -1)]
+        [InlineData("unoptimized", -1)]
+        [InlineData("application", 0)]
+        [InlineData("running-body", 1)]
+        public void RuntimeAsync_CompletedTaskRunExecution_IsFoldedIntoMarker(string layout, int folded)
         {
-            // Without a completion step the stages are the completer, such as Task.Run's own completion.
+            // A Task.Run body that returned runs its continuations from Task.ExecuteWithThreadLocal. Optimized code
+            // inlines the completion stages and execution entries; unoptimized code keeps both. -1 folds every frame.
             Frame runContinuations = Frame.CoreLib("System.Threading.Tasks.Task.RunContinuations(class System.Object)", "Task.RunContinuations");
-            Frame[] stages = TaskCompletionStages(5);
-            Frame completer = Frame.CoreLib("System.Threading.Tasks.Task.ExecuteWithThreadLocal(byref,class System.Threading.Thread)",
+            Frame threadLocal = Frame.CoreLib("System.Threading.Tasks.Task.ExecuteWithThreadLocal(byref,class System.Threading.Thread)",
                 "Task.ExecuteWithThreadLocal");
-            Frame[] frames = new[] { runContinuations }.Concat(stages).Concat(new[] { completer }).ToArray();
-            CreateCompletedV2DispatchScenario(frames, expectedFolded: 1).AssertProductionStitch();
+            Frame[] entries =
+            {
+                Frame.CoreLib("System.Threading.Tasks.Task.ExecuteEntryUnsafe(class System.Threading.Thread)", "Task.ExecuteEntryUnsafe"),
+                Frame.CoreLib("System.Threading.Tasks.Task.ExecuteDirectly(class System.Threading.Thread)", "Task.ExecuteDirectly"),
+            };
+            Frame[] interior;
+            switch (layout)
+            {
+                case "stages":
+                case "unoptimized":
+                    interior = TaskCompletionStages(4);
+                    break;
+                case "application":
+                    interior = new[] { Frame.App("Scenario.InteriorCompleter") };
+                    break;
+                case "running-body":
+                    interior = new[]
+                    {
+                        Frame.CoreLib("System.Threading.Tasks.Task.InnerInvoke()", "Task.InnerInvoke"),
+                        Frame.CoreLib("System.Threading.ExecutionContext.RunFromThreadPoolDispatchLoop(class System.Threading.Thread,class System.Threading.ExecutionContext,class System.Threading.ContextCallback,class System.Object)",
+                            "ExecutionContext.RunFromThreadPoolDispatchLoop"),
+                    };
+                    break;
+                default:
+                    interior = new Frame[0];
+                    break;
+            }
+
+            Frame[] frames = new[] { runContinuations }.Concat(interior).Concat(new[] { threadLocal })
+                .Concat(layout == "unoptimized" ? entries : new Frame[0]).ToArray();
+            CreateCompletedV2DispatchScenario(frames, expectedFolded: folded < 0 ? frames.Length : folded).AssertProductionStitch();
         }
 
         /// <summary>
