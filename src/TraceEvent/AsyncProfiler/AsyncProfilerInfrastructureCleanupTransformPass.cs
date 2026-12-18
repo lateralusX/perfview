@@ -38,6 +38,73 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
             // Runs last so that a verified resumption bridge or completion sequence keeps its own presentation.
             CollapseV2CompletedTaskContinuationHops(context);
+            RemoveThreadPoolCallbackRelays(context);
+        }
+
+        /// <summary>
+        /// Removes the ThreadPool static callback (and its RuntimeAsyncTask.ExecuteDirectly callee) that relays a
+        /// work item to a box MoveNext or a V2 continuation dispatch. Optimized code inlines the relay, so the
+        /// scheduling caller, such as IOQueue.Execute, becomes the async work's direct caller. A relay is removed
+        /// only below verified async work; a sample inside the relay or a relay to other work stays unchanged.
+        /// </summary>
+        private static void RemoveThreadPoolCallbackRelays(AsyncProfilerCallStackTransformState context)
+        {
+            List<AsyncProfilerStitchedFrame> frames = context.Frames;
+            for (int callback = frames.Count - 1; callback > 0; callback--)
+            {
+                int length = context.GetRuntimeSupport(frames[callback].CodeAddress)
+                    .GetThreadPoolCallbackRelayLength(context, callback);
+                int start = callback - length + 1;
+                if (length == 0 || start < 1 ||
+                    !IsVerifiedAsyncWork(context, start - 1) ||
+                    !HasSameMachineryOwner(context, start, length))
+                {
+                    continue;
+                }
+
+                frames.RemoveRange(start, length);
+                context.Diagnostics.AsyncInfrastructureFramesCollapsed += length;
+                callback = start;
+            }
+        }
+
+        /// <summary>
+        /// Checks for async work a relay can call: an infrastructure marker, an active logical frame, or a raw
+        /// V1 dispatcher or V2 dispatch pair.
+        /// </summary>
+        private static bool IsVerifiedAsyncWork(AsyncProfilerCallStackTransformState context, int index)
+        {
+            AsyncProfilerStitchedFrame frame = context.Frames[index];
+            switch (frame.Origin)
+            {
+                case AsyncProfilerStitchedFrameOrigin.AsyncCurrent:
+                case AsyncProfilerStitchedFrameOrigin.AsyncCaller:
+                case AsyncProfilerStitchedFrameOrigin.AsyncDispatchTarget:
+                    return frame.ContextKind == AsyncProfilerStitchedFrameContextKind.Active && frame.Context != null;
+                case AsyncProfilerStitchedFrameOrigin.Sync:
+                    break;
+                default:
+                    return false;
+            }
+
+            if (frame.Presentation == AsyncProfilerStitchedFramePresentation.AsyncInfrastructureFrames)
+            {
+                return true;
+            }
+
+            if (frame.Presentation != AsyncProfilerStitchedFramePresentation.Native)
+            {
+                return false;
+            }
+
+            if (context.ClassifyBoundary(frame.CodeAddress).Kind == AsyncProfilerCallStackStitchBoundaryKind.V1Dispatcher)
+            {
+                return true;
+            }
+
+            AsyncProfilerStitchedFrame leaf = index > 0 ? context.Frames[index - 1] : default;
+            return index > 0 && leaf.Origin == AsyncProfilerStitchedFrameOrigin.Sync &&
+                context.IsV2DispatchPair(leaf.CodeAddress, frame.CodeAddress);
         }
 
         /// <summary>

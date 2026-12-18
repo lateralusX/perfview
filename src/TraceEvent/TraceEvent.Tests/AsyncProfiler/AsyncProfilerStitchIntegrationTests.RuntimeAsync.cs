@@ -281,6 +281,97 @@ namespace TraceEventTests
             CreateCompletedV2DispatchScenario(frames, expectedFolded: folded < 0 ? frames.Length : folded).AssertProductionStitch();
         }
 
+        [Theory]
+        [InlineData("relay", 2)]
+        [InlineData("callback-only", 1)]
+        [InlineData("application", 0)]
+        [InlineData("task-callee", 0)]
+        [InlineData("other-lambda", 0)]
+        public void RuntimeAsync_ThreadPoolCallbackRelayBelowMarker_IsRemoved(string layout, int folded)
+        {
+            // Unoptimized code keeps the ThreadPool callback that relays a work item to the V2 dispatch.
+            Frame callback = ThreadPoolCallback("<.cctor>b__57_1");
+            Frame[] frames;
+            switch (layout)
+            {
+                case "relay":
+                    frames = new[] { RuntimeAsyncTaskExecuteDirectly, callback };
+                    break;
+                case "callback-only":
+                    frames = new[] { ThreadPoolCallback("<.cctor>b__57_0") };
+                    break;
+                case "application":
+                    frames = new[] { Frame.App("Scenario.Interior"), RuntimeAsyncTaskExecuteDirectly, callback };
+                    break;
+                case "task-callee":
+                    frames = new[] { Frame.CoreLib("System.Threading.Tasks.Task.ExecuteDirectly(class System.Threading.Thread)",
+                        "Task.ExecuteDirectly"), callback };
+                    break;
+                default:
+                    frames = new[] { ThreadPoolCallback("<QueueWork>b__3_0") };
+                    break;
+            }
+
+            Frame[] handoff = frames.Concat(new[] { IOQueueExecute }).ToArray();
+            CreateCompletedV2DispatchScenario(handoff, expectedFolded: folded).AssertProductionStitch();
+        }
+
+        [Fact]
+        public void RuntimeAsync_ThreadPoolCallbackRelayBelowLogicalFrame_IsRemoved()
+        {
+            Frame work = Frame.App("Scenario.DoWork");
+            Frame[] logical = { Frame.App("Scenario.Level3Async"), Frame.App("Scenario.Level2Async"), Frame.App("Program.Main") };
+            Frame[] relay = { RuntimeAsyncTaskExecuteDirectly, ThreadPoolCallback("<.cctor>b__57_1") };
+            Frame[] tail = { IOQueueExecute, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+            new StitchScenario
+            {
+                Sync = new[] { work, logical[0], Frame.V2Wrapper(0), Frame.V2InstrumentedDispatch, Frame.V2Dispatch }
+                    .Concat(relay).Concat(tail).ToArray(),
+                Async = logical,
+                EnableInfrastructureCleanup = true,
+                VerifySampleWeights = true,
+                ConfigureTraceLog = log => ConfigureCapturedRuntime(log, "12.0.0"),
+                ExpectedStitched = new[] { work }.Concat(logical).Concat(tail).ToArray(),
+                ExpectedWithoutInfrastructureCleanup = new[] { work }.Concat(logical).Concat(relay).Concat(tail).ToArray(),
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 2,
+                    V2InfrastructureFramesCollapsed = 4,
+                    AsyncInfrastructureFramesCollapsed = relay.Length * 2,
+                },
+            }.AssertProductionStitch();
+        }
+
+        [Fact]
+        public void RuntimeAsync_SampleInsideThreadPoolCallbackRelay_IsNotChanged()
+        {
+            Frame[] sync = { RuntimeAsyncTaskExecuteDirectly, ThreadPoolCallback("<.cctor>b__57_1"), IOQueueExecute,
+                Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
+            new StitchScenario
+            {
+                Sync = sync,
+                Async = new[] { Frame.App("Scenario.Level2Async"), Frame.App("Program.Main") },
+                AsyncStartQpc = 100_030,
+                AsyncEndQpc = 100_040,
+                EnableInfrastructureCleanup = true,
+                VerifySampleWeights = true,
+                ConfigureTraceLog = log => ConfigureCapturedRuntime(log, "12.0.0"),
+                ExpectedStitched = sync,
+                ExpectedWithoutInfrastructureCleanup = sync,
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation(),
+            }.AssertProductionStitch();
+        }
+
+        private static readonly Frame RuntimeAsyncTaskExecuteDirectly = Frame.CoreLib(
+            "System.Runtime.CompilerServices.AsyncHelpers+RuntimeAsyncTask`1[System.__Canon].ExecuteDirectly(class System.Threading.Thread)",
+            "RuntimeAsyncTask.ExecuteDirectly");
+
+        private static readonly Frame IOQueueExecute = Frame.App(
+            "System.IO.Pipelines.IOQueue.System.Threading.IThreadPoolWorkItem.Execute");
+
+        private static Frame ThreadPoolCallback(string lambda) =>
+            Frame.CoreLib("System.Threading.ThreadPool+<>c." + lambda + "(class System.Object)", "ThreadPool." + lambda);
+
         /// <summary>
         /// Builds the leaf-to-root Task completion stages that unoptimized code leaves between RunContinuations and the
         /// completion step.

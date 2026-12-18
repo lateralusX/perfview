@@ -1360,6 +1360,52 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 frame.CodeAddress != CodeAddressIndex.Invalid && IsTaskMethod(GetFrameName(context, index), method);
         }
 
+        /// <summary>
+        /// Returns how many frames, ending at <paramref name="index"/>, relay a ThreadPool static callback to async
+        /// work, or 0. The callback is a ThreadPool cctor lambda; when it dispatches V2 continuations, its
+        /// leafward RuntimeAsyncTask.ExecuteDirectly callee belongs to the relay too. Optimized code inlines both.
+        /// </summary>
+        internal int GetThreadPoolCallbackRelayLength(AsyncProfilerCallStackTransformState context, int index)
+        {
+            if (!IsResolvedSyncFrame(context, index) || !IsThreadPoolStaticCallback(GetFrameName(context, index)))
+            {
+                return 0;
+            }
+
+            bool executeDirectly = index > 0 && IsResolvedSyncFrame(context, index - 1) &&
+                IsMethodOnType(GetFrameName(context, index - 1), RuntimeNames.AsyncHelpers.RuntimeAsyncTaskType,
+                    RuntimeNames.Task.ExecuteDirectly);
+            return executeDirectly ? 2 : 1;
+        }
+
+        private static bool IsResolvedSyncFrame(AsyncProfilerCallStackTransformState context, int index)
+        {
+            AsyncProfilerStitchedFrame frame = context.Frames[index];
+            return context.TraceLog != null && frame.Origin == AsyncProfilerStitchedFrameOrigin.Sync &&
+                frame.CodeAddress != CodeAddressIndex.Invalid;
+        }
+
+        private static bool IsThreadPoolStaticCallback(string frameName)
+        {
+            const string prefix = RuntimeNames.ThreadPool.StaticCallbackType + "." + RuntimeNames.ThreadPool.StaticCallbackPrefix;
+            int start = IsHostModuleQualifiedFrame(frameName) ? HostModuleName.Length + 1 : 0;
+            if (frameName.Length - start <= prefix.Length || string.CompareOrdinal(frameName, start, prefix, 0, prefix.Length) != 0)
+            {
+                return false;
+            }
+
+            // The compiler suffix is <ordinal>_<lambda ordinal>, optionally followed by the parameter list.
+            for (int i = start + prefix.Length; i < frameName.Length && frameName[i] != '('; i++)
+            {
+                if (!char.IsDigit(frameName[i]) && frameName[i] != '_')
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private static AsyncProfilerRuntimeSequenceMatch MatchOptionalValueTaskSourceCompletion(
             AsyncProfilerCallStackTransformState context, int start, int end, string method)
         {

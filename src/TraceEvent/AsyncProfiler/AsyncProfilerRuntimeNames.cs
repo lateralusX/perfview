@@ -232,6 +232,11 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             public const string WorkQueueType = "System.Threading.ThreadPoolWorkQueue";
             public const string Dispatch = "Dispatch";
+
+            // Static callbacks such as s_invokeAsyncStateMachineBox (V1 box MoveNext) and
+            // s_dispatchRuntimeAsyncContinuationsCallback (V2 RuntimeAsyncTask.ExecuteDirectly) are cctor lambdas.
+            public const string StaticCallbackType = "System.Threading.ThreadPool+<>c";
+            public const string StaticCallbackPrefix = "<.cctor>b__";
         }
 
         // Only CoreLib's source core and pooled builder boxes are recognized, not arbitrary IValueTaskSource types.
