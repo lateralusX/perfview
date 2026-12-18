@@ -965,6 +965,19 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// </summary>
         internal bool IsTaskCompletionStage(AsyncProfilerCallStackTransformState context, int index) =>
             IsTaskCompletionInteriorFrame(context, index);
+
+        /// <summary>
+        /// Checks for a value-task source completing its result inline: SignalCompletion (leaf-ward) called from
+        /// SetResult on the source core. The caller verifies the surrounding layout and ownership.
+        /// </summary>
+        internal bool IsValueTaskSourceResultRelay(AsyncProfilerCallStackTransformState context, int start) =>
+            context.TraceLog != null && start + 1 < context.Frames.Count &&
+            IsHelperFrame(context.Frames[start], RuntimeFrameKind.ValueTaskSourceContinuations) &&
+            context.Frames[start + 1].Origin == AsyncProfilerStitchedFrameOrigin.Sync &&
+            context.Frames[start + 1].CodeAddress != CodeAddressIndex.Invalid &&
+            IsMethodOnType(GetFrameName(context, start), RuntimeNames.ValueTaskSources.CoreType, RuntimeNames.ValueTaskSources.SignalCompletion) &&
+            IsMethodOnType(GetFrameName(context, start + 1), RuntimeNames.ValueTaskSources.CoreType, RuntimeNames.ValueTaskSources.SetResult);
+
         /// <summary>
         /// Checks for an unclassified Task or Task&lt;T&gt; frame that is not itself a continuation or completion anchor.
         /// </summary>

@@ -346,8 +346,20 @@ ownership/layout guards. Default and structural views change only where stated. 
     folds into one marker, the same as the tier-1 layout. The reentrant handoff pass consumes a whole verified Task completion run, and
     the cleanup pass folds the adapter next to a same-owner marker. EventPipe MinOpts cleanup view: relay between-frames drop from
     10316 to 269 (V1) and 10064 to 236 (V2). Fullopt exports are unchanged; `check_stacks` WRONG stays 0.
-  - Open: F1c (`ThreadPool` `b__57_0/_1`, `WhenAllPromise.Invoke`, `ExecuteWithThreadLocal` and the rest of the relay list),
-    F1d (collapse repeated V2 `ExecuteDirectly`/`Execute` pairs).
+  - F1c done:
+    - Task completion stages stranded between two same-owner markers fold, and so do faulted steps behind those stages.
+    - Completed Task.Run bodies (`ExecuteWithThreadLocal` and its entry frames) fold into the continuation hop. Running Task.Run bodies keep their frames.
+    - MinOpts `ThreadPool` `b__57_0/_1` callback relays below verified async work are removed. The scheduler caller stays.
+    - When another call stack in the sample has an ambiguous V1 completion, bounded grouping and the reentrant handoff pass are
+      disabled for the whole sample. The `b__4_0` adapter and the `SignalCompletion`/`SetResult` relay then stayed raw below a
+      same-owner marker. They now fold when the marker, the adapter, the relay and the completed V1 frame all belong to one call stack.
+      EventPipe MinOpts cleanup view: 59 (V1) and 58 (V2) samples fold. No other frames change, and fullopt is unchanged.
+  - Open:
+    - F1d: collapse repeated V2 `ExecuteDirectly`/`Execute` pairs.
+    - Unstitched fullopt relays with no call stack context (overlaps F3(c)).
+    - Make the unambiguous-stitching gate (`FindBoundedAsyncInfrastructureStart` and the reentrant handoff pass) per call stack
+      instead of per sample. Then an ambiguous completion in one call stack no longer disables grouping for the other call stacks.
+      This would replace the narrow relay fold above.
 
 ### F2 - V1 completion proof without CompleteMethod events
 - **Problem.** Under the minimal mask (no CompleteMethod), `InferV1CompletedFrameCount` (stitcher, ~1736) counts a completing
