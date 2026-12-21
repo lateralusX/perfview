@@ -117,9 +117,9 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | F10 | Async iterator yield presentation | perfview | M | F1 | **yes (pick option)** | Open |
 | F11 | Multi-segment wrapper-free stitching | perfview | L | F2 | **yes (design)** | Open |
 | F12 | Parent context placement option | perfview | M | - | design agreed | Open |
-| F13 | PR #2517 review regression tests (RV-F11..RV-F14, RV-F24-2) | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| F14 | Completed waker call stacks dropped by stitch | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| F15 | Parent context frame prefix instead of marker frames | perfview | S | - | agreed | In progress (lateralusX/async-profiler-followup-plan) |
+| F13 | PR #2517 review regression tests (RV-F11..RV-F14, RV-F24-2) | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
+| F14 | Completed waker call stacks dropped by stitch | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
+| F15 | Parent context frame prefix instead of marker frames | perfview | S | - | agreed | Done (lateralusX/async-profiler-followup-plan) |
 | X1 | V1 kickoff signatures via portable PDB | perfview | M | - | API shape | Open |
 | X2 | Await edges in TraceEvent (consumer of R2) | perfview | L | R2 | - | Open |
 | X3 | TPL integration with logical async stacks | perfview | L | R3 | API shape | Open |
@@ -569,7 +569,7 @@ ownership/layout guards. Default and structural views change only where stated. 
   `HttpConnection.ProcessRequestsAsync` is the same in both modes.
 
 ### F13 - PR #2517 review regression tests
-- **Status.** In progress (lateralusX/async-profiler-followup-plan): RV-F14 reproduced and fixed. The V1 current-frame match now
+- **Status.** Done (lateralusX/async-profiler-followup-plan): RV-F14 reproduced and fixed. The V1 current-frame match now
   prefers the dispatcher-nearest copy when the current method has no completed copy, so a synchronous startup of a new invocation
   no longer displaces the resumed body (`StateMachineAsync_RecursiveSynchronousStartup_KeepsTheResumedBodyCurrent`).
   RV-F11 reproduced and fixed. When a V1 dispatcher's owner differs from the replayed call stack's resumed method, it is kept as a
@@ -580,7 +580,7 @@ ownership/layout guards. Default and structural views change only where stated. 
   physical stack is kept (`StateMachineAsync_OpenCallStackInsideOtherDispatcher_DoesNotUseTheReplayHost`).
   RV-F12 reproduced and fixed. An open V1 call stack with an unnamed dispatcher is accepted when ordered physical bodies and a
   completion marker prove it fully completed; a completion count alone is not accepted
-  (`MixedV2InnerAndV1Outer_CompletionMarkerRemovesFinalV1Frame(openOuter: true)`).
+  (`MixedV2InnerAndV1Outer_CompletionMarkerCompletesFinalV1Frame(openOuter: true)`).
   RV-F13 reproduced and fixed. A dispatch pair leaf-ward of the first wrapper no longer forces the wrapper-free path when that
   wrapper's adjacent body matches the inner call stack; normal wrapper matching runs and the completed pair stays physical
   (`V2_CompletedDispatchPairAboveLiveInnerWrapper_StitchesBothCallStacks`).
@@ -598,7 +598,7 @@ ownership/layout guards. Default and structural views change only where stated. 
 - In each test, verified callers are stitched and unrelated physical frames are kept.
 
 ### F14 - Completed waker call stacks dropped by stitch
-- **Status.** In progress (lateralusX/async-profiler-followup-plan).
+- **Status.** Done (lateralusX/async-profiler-followup-plan).
 - **Problem.** Fanout samples (V1 and V2) lost the completed call stacks between the resumed method and the socket completion,
   for example `FetchAsync` and the `HttpClient` handlers under `FanOutAsync`. The parent view also repeated the middleware/Kestrel
   block once per completed call stack.
@@ -609,7 +609,7 @@ ownership/layout guards. Default and structural views change only where stated. 
   now recognizes completed waker blocks), duplicates unchanged from the baseline.
 
 ### F15 - Parent context frame prefix instead of marker frames
-- **Status.** In progress (lateralusX/async-profiler-followup-plan).
+- **Status.** Done (lateralusX/async-profiler-followup-plan).
 - **Problem.** `[Async resumed parent context]` marker frames were emitted at every context change next to a parent context,
   so the closing marker of a parent chain also appeared above physical or completed (`[state -2]`) frames that do not belong to
   the parent. The markers also added frames to every parent-context sample.
