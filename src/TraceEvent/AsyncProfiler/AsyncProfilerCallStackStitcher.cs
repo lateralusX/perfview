@@ -737,17 +737,22 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         private static void MatchCurrentFrame(in StitchContext context, ref CallStackMatch match)
         {
             IReadOnlyList<AsyncProfilerStitchSyncFrame> sync = context.Sync;
+            bool ownCompletionProven = match.IsV1 && match.V1OwnCompletionSyncPosition >= 0;
             if (!match.FullyCompleted && !match.V1CompletionAmbiguous && !match.NativeV2DispatchTarget && !match.InitialV2Dispatch)
             {
+                // A proven completing body is the current method's completed callee, so the current method can
+                // only be leafward of it.
                 match.CurrentSyncPosition = match.IsV1
-                    ? FindCurrentSyncFrame(match.Frames, match.CompletedFrameCount, sync, match.SyncStart, match.SyncEnd,
+                    ? FindCurrentSyncFrame(match.Frames, match.CompletedFrameCount, sync, match.SyncStart,
+                        ownCompletionProven ? match.V1OwnCompletionSyncPosition : match.SyncEnd,
                         context.MethodOf, match.BoundaryFound || match.RecoveredSyncEnd >= 0)
                     : FindCurrentV2SyncFrame(in context, match.Frames, match.CompletedFrameCount, match.SyncStart,
                         match.BoundaryPosition, match.BoundaryFound, out match.CurrentMethodMismatch);
             }
 
-            // Completion counts cannot identify the current occurrence of a repeated V1 method.
-            if (match.IsV1 && match.V1CompletionTailVerified && match.CurrentSyncPosition >= 0 &&
+            // Completion counts cannot identify the current occurrence of a repeated V1 method; the ordered
+            // own-completion proof can.
+            if (match.IsV1 && match.V1CompletionTailVerified && !ownCompletionProven && match.CurrentSyncPosition >= 0 &&
                 IsCurrentMethodAlsoCompleted(match.Frames, match.CompletedFrameCount, context.MethodOf))
             {
                 match.CurrentSyncPosition = -1;
@@ -763,7 +768,12 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             bool mayBeReturning =
                 match.IsV1 && match.BoundaryFound && match.V1CompletionTailVerified &&
                 !match.FullyCompleted && !match.V1CompletionAmbiguous && match.CurrentSyncPosition < 0;
-            if (mayBeReturning &&
+            if (mayBeReturning && match.V1OwnCompletionSyncPosition >= 0)
+            {
+                match.CompletingSyncPosition = match.V1OwnCompletionSyncPosition;
+                context.Diagnostics.V1CompletionTailUsed++;
+            }
+            else if (mayBeReturning &&
                 TryFindV1CompletingFrame(match.Frames, match.CompletedFrameCount, sync, match.SyncStart, match.BoundaryPosition,
                     context.MethodOf, out match.CompletingSyncPosition))
             {
@@ -1163,6 +1173,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 OutputStart = outputStart;
                 CurrentSyncPosition = -1;
                 CompletingSyncPosition = -1;
+                V1OwnCompletionSyncPosition = -1;
             }
 
             public readonly AsyncProfilerCallStack Segment;
@@ -1224,6 +1235,12 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
             /// <summary>A completed V1 method still returning into its caller, or -1.</summary>
             public int CompletingSyncPosition;
+
+            /// <summary>
+            /// The final ordered V1 body match that directly calls its own builder completion, or -1.
+            /// The ordered match identifies the occurrence even when the method repeats.
+            /// </summary>
+            public int V1OwnCompletionSyncPosition;
 
             /// <summary>The root call stack's physical callers are missing.</summary>
             public bool IncompleteRoot;
@@ -1819,11 +1836,18 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                     else
                     {
                         completed = InferV1CompletedFrameCount(frames, sync, pSync, boundaryPos, exceptionCompleted,
-                            boundaryFound, allowFullyCompleted, methodOf, out v1CompletionAmbiguous, out v1FullCompletionVerified);
+                            boundaryFound, allowFullyCompleted, methodOf, out v1CompletionAmbiguous, out v1FullCompletionVerified,
+                            out int ownCompletionSyncPosition);
+                        if (ownCompletionSyncPosition >= 0 && !v1CompletionAmbiguous && completed <= frames.FrameCount)
+                        {
+                            v1CompletionTailVerified = true;
+                            match.V1OwnCompletionSyncPosition = ownCompletionSyncPosition;
+                            context.State.SetInferredV1MethodCompletion(segment, completed - exceptionCompleted);
+                        }
                     }
 
                     diagnostics.V1InlineFallbackUsed++;
-                    v1CompletionTailVerified =
+                    v1CompletionTailVerified |=
                         !v1CompletionAmbiguous && exceptionCompleted > 0 &&
                         completed == exceptionCompleted && completed <= frames.FrameCount;
                 }
@@ -1991,15 +2015,19 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// Only a uniquely resolved CoreLib box carrier before any physical async body can identify the final
         /// resumption target inside a verified dispatcher boundary. Other box frames are not counted.
         /// Unresolved or ambiguous matches do not justify additional completion guesses.
+        /// The final matched body has also completed when it is directly calling its own builder completion
+        /// (<paramref name="ownCompletionSyncPosition"/> is its physical position, otherwise -1): generated code sets
+        /// state -2 before that call.
         /// </summary>
         private static int InferV1CompletedFrameCount(AsyncProfilerCallStackFrames frames,
             IReadOnlyList<AsyncProfilerStitchSyncFrame> sync, int pSync, int boundaryPos,
             int exceptionCompleted, bool boundaryFound, bool allowFullyCompleted,
             Func<CodeAddressIndex, MethodIndex> methodOf,
-            out bool ambiguous, out bool fullCompletionVerified)
+            out bool ambiguous, out bool fullCompletionVerified, out int ownCompletionSyncPosition)
         {
             ambiguous = false;
             fullCompletionVerified = false;
+            ownCompletionSyncPosition = -1;
             int frameCount = frames.FrameCount;
             int nextSegmentFrame = 0;
             int matched = 0;
@@ -2057,12 +2085,16 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             // its final MoveNext may have completed and synchronously resumed the inner segment while its dispatcher
             // invocation remains on the physical stack. A CoreLib method-builder completion frame just before that
             // final MoveNext proves this shape without requiring CompleteMethod events.
+            bool hasOwnBuilderCompletion =
+                exceptionCompleted == exceptionsSkipped && matched > 0 && leafmostMatchedSyncPos != carrier &&
+                HasOwnV1BuilderCompletion(sync, pSync, leafmostMatchedSyncPos);
             bool finalMoveNextCompleted =
                 exceptionCompleted == exceptionsSkipped && allowFullyCompleted && nextSegmentFrame == frameCount &&
                 leafmostMatchedSyncPos > pSync && HasV1CompletionEvidence(sync, pSync, leafmostMatchedSyncPos);
-            if (finalMoveNextCompleted)
+            if (finalMoveNextCompleted || hasOwnBuilderCompletion)
             {
-                fullCompletionVerified = true;
+                fullCompletionVerified = finalMoveNextCompleted;
+                ownCompletionSyncPosition = hasOwnBuilderCompletion ? leafmostMatchedSyncPos : -1;
                 return nextSegmentFrame;
             }
 
@@ -2091,6 +2123,22 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
             ambiguous = true;
             return exceptionCompleted;
+        }
+
+        /// <summary>
+        /// Whether the body at <paramref name="body"/> directly calls its own builder completion. Generated code calls
+        /// its builder directly, so only adjacent frames count; a deeper unrelated result completion does not.
+        /// Exceptional completion is not accepted here because Unwind events already count it.
+        /// </summary>
+        private static bool HasOwnV1BuilderCompletion(IReadOnlyList<AsyncProfilerStitchSyncFrame> sync, int start, int body)
+        {
+            int i = body - 1;
+            if (i >= start && sync[i].Classification.RuntimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.V1BuilderSetResult)
+            {
+                i--;
+            }
+
+            return i >= start && sync[i].Kind == AsyncProfilerStitchSyncFrameKind.V1MethodCompletion;
         }
 
         private static bool HasV1CompletionEvidence(IReadOnlyList<AsyncProfilerStitchSyncFrame> frames, int start, int end)

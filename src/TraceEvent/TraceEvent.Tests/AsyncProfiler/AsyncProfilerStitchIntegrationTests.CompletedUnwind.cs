@@ -1406,23 +1406,30 @@ namespace TraceEventTests
         }
 
         [Theory]
-        [InlineData(0, 2, true, false)]
-        [InlineData(0, 1, true, false)]
-        [InlineData(2, 0, true, false)]
-        [InlineData(1, 1, true, false)]
-        [InlineData(0, 2, false, false)]
-        [InlineData(0, 1, false, false)]
-        [InlineData(2, 0, false, false)]
-        [InlineData(0, 2, true, true)]
-        [InlineData(2, 0, true, true)]
+        [InlineData(0, 2, true, false, false)]
+        [InlineData(0, 1, true, false, false)]
+        [InlineData(2, 0, true, false, false)]
+        [InlineData(1, 1, true, false, false)]
+        [InlineData(0, 2, false, false, false)]
+        [InlineData(0, 1, false, false, false)]
+        [InlineData(2, 0, false, false, false)]
+        [InlineData(0, 2, true, true, false)]
+        [InlineData(2, 0, true, true, false)]
+        [InlineData(0, 0, true, false, false)]
+        [InlineData(0, 0, false, false, false)]
+        [InlineData(0, 0, true, true, false)]
+        [InlineData(0, 0, true, false, true)]
         public void StateMachineAsync_CompletionTail_PresentsFinishingStateInBothHosts(
-            int normal, int exceptional, bool enableFrameAnnotations, bool enableInfrastructureCleanup)
+            int normal, int exceptional, bool enableFrameAnnotations, bool enableInfrastructureCleanup, bool completionNotOwned)
         {
             Frame child = Frame.App("Scenario+<ChildAsync>d__12.MoveNext");
             Frame finishing = Frame.App("Scenario+<FinishingAsync>d__11.MoveNext");
             Frame parent = Frame.App("Scenario+<ParentAsync>d__10.MoveNext");
             Frame ancestor = Frame.App("Scenario+<AncestorAsync>d__9.MoveNext");
-            bool completed = normal + exceptional == 2;
+
+            // Without CompleteMethod events, a builder completion called directly by the body proves it completed;
+            // one reached through an unrelated caller does not.
+            bool completed = normal + exceptional == 2 || (normal + exceptional == 0 && !completionNotOwned);
             Frame logicalFinishing = finishing.Logical("Scenario.FinishingAsync", enableFrameAnnotations ? (completed ? -2 : -1) : (int?)null);
             Frame logicalParent = parent.Logical("Scenario.ParentAsync", enableFrameAnnotations ? 0 : (int?)null);
             Frame logicalAncestor = ancestor.Logical("Scenario.AncestorAsync", enableFrameAnnotations ? 2 : (int?)null);
@@ -1432,14 +1439,16 @@ namespace TraceEventTests
                 "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64]." + completionMember + "(class System.Object)",
                 "CompletionHelper");
             Frame bridge = Frame.App("EarlierCompletionBridge");
+            Frame resultSource = Frame.App("UnrelatedResultSource.Complete");
+            Frame[] completionCallers = completionNotOwned ? new[] { completion, resultSource } : new[] { completion };
             var scenario = new StitchScenario
             {
                 Kind = AsyncCallstackKind.StateMachineAsync,
-                Sync = new[]
+                Sync = new[] { observer }.Concat(completionCallers).Concat(new[]
                 {
-                    observer, completion, finishing, bridge, child,
+                    finishing, bridge, child,
                     Frame.V1MoveNextAsDispatcher, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart,
-                },
+                }).ToArray(),
                 Async = new[]
                 {
                     child.Logical("Scenario.ChildAsync"),
@@ -1459,7 +1468,8 @@ namespace TraceEventTests
                 VerifySampleWeights = true,
                 ExpectedStitched = (enableInfrastructureCleanup
                     ? new[] { observer, logicalFinishing, logicalParent, logicalAncestor, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart }
-                    : new[] { observer, completion, logicalFinishing, logicalParent, logicalAncestor, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart }),
+                    : new[] { observer }.Concat(completionCallers).Concat(new[]
+                        { logicalFinishing, logicalParent, logicalAncestor, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart }).ToArray()),
                 ExpectedDiagnostics = new CallStackDiagnosticsExpectation
                 {
                     SegmentsProcessed = 2,
@@ -1512,6 +1522,100 @@ namespace TraceEventTests
                         Assert.DoesNotContain("[Async V1]", completing.Name);
                         Assert.DoesNotContain("state ", completing.Name);
                     }
+                },
+            };
+            scenario.AssertProductionStitch();
+        }
+
+        [Theory]
+        [InlineData(false, false, true)]
+        [InlineData(true, false, true)]
+        [InlineData(false, true, true)]
+        [InlineData(true, true, true)]
+        [InlineData(false, false, false)]
+        [InlineData(false, true, false)]
+        public void StateMachineAsync_NestedLeafBuilderCompletion_PresentsCompletedBody(bool runtimeAsyncLeaf, bool sameMethod, bool awaiterResumed)
+        {
+            const string childType = "Scenario+<SerializeAsync>d__16";
+            string awaiterType = sameMethod ? childType : "Scenario+<AwaiterAsync>d__17";
+            Frame childBody = Frame.App(childType + ".MoveNext");
+            Frame awaiterBody = sameMethod ? childBody : Frame.App(awaiterType + ".MoveNext");
+            Frame rootBody = Frame.App("Scenario+<StreamAsync>d__15.MoveNext");
+            Frame[] Box(string type, string label, bool dispatcher)
+            {
+                string box = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1[System.Int64," + type + "]";
+                string profilerBox = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncProfilerAsyncStateMachineBox`1[System.Int64," + type + "]";
+                return new[]
+                {
+                    Frame.CoreLib(box + ".ExecutionContextCallback(class System.Object)", label + ".Callback"),
+                    Frame.CoreLib("System.Threading.ExecutionContext.RunInternal(class System.Threading.ExecutionContext,class System.Threading.ContextCallback,class System.Object)", "ExecutionContext.RunInternal"),
+                    Frame.CoreLib(box + ".MoveNext(class System.Threading.Thread,value class Flags)", label + ".MoveNextFlags"),
+                    dispatcher
+                        ? Frame.CoreLib(profilerBox + ".MoveNextAsDispatcher(class System.Threading.Thread,value class Flags)", label + ".MoveNextAsDispatcher")
+                        : Frame.CoreLib(box + ".InstrumentedMoveNext(class System.Threading.Thread,value class Flags)", label + ".InstrumentedMoveNext"),
+                    Frame.CoreLib(profilerBox + ".InstrumentedMoveNext(class System.Threading.Thread,value class Flags)", label + ".ProfilerInstrumentedMoveNext"),
+                    Frame.CoreLib(box + ".MoveNext(class System.Threading.Thread)", label + ".MoveNextThread"),
+                    Frame.CoreLib(box + ".MoveNext()", label + ".MoveNext"),
+                };
+            }
+            Frame[] childBox = Box(childType, "ChildBox", dispatcher: true);
+            Frame[] awaiterBox = Box(awaiterType, sameMethod ? "ChildBox" : "AwaiterBox", dispatcher: false);
+            Frame[] completion =
+            {
+                Frame.CoreLib("System.Threading.Tasks.Task.RunContinuations(class System.Object)", "Task.RunContinuations"),
+                Frame.CoreLib("System.Threading.Tasks.Task`1[System.Int64].TrySetResult(!0)", "Task.TrySetResult"),
+                Frame.CoreLib("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64].SetExistingTaskResult(class System.Threading.Tasks.Task`1<!0>,!0)",
+                    "Builder.SetExistingTaskResult"),
+                Frame.CoreLib("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64].SetResult(!0)", "Builder.SetResult"),
+            };
+            Frame bridge = Frame.CoreLib(
+                "System.Threading.Tasks.AwaitTaskContinuation.RunOrScheduleAction(class System.Runtime.CompilerServices.IAsyncStateMachineBox,bool)",
+                "AwaitTaskContinuation.RunOrScheduleAction");
+            Frame work = Frame.App("Scenario.Work");
+            Frame[] leaf = runtimeAsyncLeaf
+                ? new[] { work, Frame.V2InstrumentedDispatch, Frame.V2Dispatch }
+                : new[] { work };
+            string awaiterName = sameMethod ? "Scenario.SerializeAsync" : "Scenario.AwaiterAsync";
+            Frame[] completingSync = awaiterResumed
+                ? leaf.Concat(completion).Concat(new[] { awaiterBody }).Concat(awaiterBox).Concat(new[] { bridge }).Concat(completion).ToArray()
+                : completion.Skip(2).ToArray();
+            Frame[] completingStitched = awaiterResumed
+                ? leaf.Concat(completion).Concat(new[] { awaiterBody.Logical(awaiterName, -2), bridge, completion[0] }).ToArray()
+                : completion.Skip(2).Concat(new[] { childBody.Logical("Scenario.SerializeAsync", -2), awaiterBody.Logical(awaiterName, 1), bridge, completion[0] }).ToArray();
+            var scenario = new StitchScenario
+            {
+                Sync = completingSync.Concat(new[] { childBody }).Concat(childBox)
+                    .Concat(new[] { bridge, completion[0] })
+                    .Concat(new[] { rootBody, Frame.V1MoveNextAsDispatcher, Frame.ThreadPoolDispatch, Frame.WorkerThreadStart })
+                    .ToArray(),
+                AsyncSegments = new[]
+                {
+                    new AsyncSegment(AsyncCallstackKind.StateMachineAsync,
+                        new[] { rootBody.Logical("Scenario.StreamAsync") }, new[] { 0 }),
+                    new AsyncSegment(AsyncCallstackKind.StateMachineAsync,
+                        new[] { childBody.Logical("Scenario.SerializeAsync"), awaiterBody.Logical(awaiterName) }, new[] { 3, 1 }),
+                },
+                EnableFrameAnnotations = true,
+                SkipNormalStackAssertion = true,
+                ExpectedStitched = completingStitched.Concat(new[]
+                {
+                    rootBody.Logical("Scenario.StreamAsync", -1),
+                    Frame.ThreadPoolDispatch, Frame.WorkerThreadStart,
+                }).ToArray(),
+                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
+                {
+                    SegmentsProcessed = 4,
+                    V1InfrastructureFramesCollapsed = 6,
+                    V1InlineFallbackUsed = 4,
+                    V1CompletionTailUsed = 2,
+                },
+                AssertTransformContext = context =>
+                {
+                    AsyncProfilerStitchedFrame frame = Assert.Single(context.Frames.Where(candidate =>
+                        candidate.Origin == AsyncProfilerStitchedFrameOrigin.V1CompletedBody));
+                    int completedIndex = awaiterResumed ? 1 : 0;
+                    Assert.Equal(completedIndex, frame.SegmentFrameIndex);
+                    Assert.Equal(awaiterResumed ? 1 : 3, frame.Segment.FrameStateAt(frame.SegmentFrameIndex));
                 },
             };
             scenario.AssertProductionStitch();

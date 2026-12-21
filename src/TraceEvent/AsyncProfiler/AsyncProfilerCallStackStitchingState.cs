@@ -54,6 +54,41 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             FirstUnverifiedOpenCallStackReason = null;
             m_unresolvedV1Completions.Clear();
             m_rejectedUnterminatedCallStacks.Clear();
+            m_inferredV1MethodCompletions.Clear();
+        }
+
+        /// <summary>
+        /// Records the normal-completion count the stitcher verified from the physical stack for a V1 call stack
+        /// without CompleteMethod events.
+        /// </summary>
+        internal void SetInferredV1MethodCompletion(AsyncProfilerCallStack callStack, int completed)
+        {
+            for (int i = 0; i < m_inferredV1MethodCompletions.Count; i++)
+            {
+                if (ReferenceEquals(m_inferredV1MethodCompletions[i].Key, callStack))
+                {
+                    m_inferredV1MethodCompletions[i] = new KeyValuePair<AsyncProfilerCallStack, int>(callStack, completed);
+                    return;
+                }
+            }
+
+            m_inferredV1MethodCompletions.Add(new KeyValuePair<AsyncProfilerCallStack, int>(callStack, completed));
+        }
+
+        /// <summary>Gets the normal-completion count recorded by <see cref="SetInferredV1MethodCompletion"/>.</summary>
+        internal bool TryGetInferredV1MethodCompletion(AsyncProfilerCallStack callStack, out int completed)
+        {
+            foreach (KeyValuePair<AsyncProfilerCallStack, int> entry in m_inferredV1MethodCompletions)
+            {
+                if (ReferenceEquals(entry.Key, callStack))
+                {
+                    completed = entry.Value;
+                    return true;
+                }
+            }
+
+            completed = 0;
+            return false;
         }
 
         /// <summary>Records a V1 call stack whose completion position is ambiguous.</summary>
@@ -85,12 +120,15 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             };
             copy.m_unresolvedV1Completions.AddRange(m_unresolvedV1Completions);
             copy.m_rejectedUnterminatedCallStacks.AddRange(m_rejectedUnterminatedCallStacks);
+            copy.m_inferredV1MethodCompletions.AddRange(m_inferredV1MethodCompletions);
             return copy;
         }
 
         #region private
         private readonly List<AsyncProfilerCallStack> m_unresolvedV1Completions = new List<AsyncProfilerCallStack>();
         private readonly List<AsyncProfilerCallStack> m_rejectedUnterminatedCallStacks = new List<AsyncProfilerCallStack>();
+        private readonly List<KeyValuePair<AsyncProfilerCallStack, int>> m_inferredV1MethodCompletions =
+            new List<KeyValuePair<AsyncProfilerCallStack, int>>();
         #endregion
     }
 }

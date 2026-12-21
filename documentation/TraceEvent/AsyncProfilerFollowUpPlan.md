@@ -106,7 +106,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | D1 | Detect missing session start | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | D2 | Diagnostic counter quality | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | F1 | Completion-relay classification | perfview | M | - | - | Done (lateralusX/async-profiler-followup-plan) |
-| F2 | V1 completion proof without CompleteMethod | perfview | M | - | - | Open |
+| F2 | V1 completion proof without CompleteMethod | perfview | M | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | F3 | Root resume hop policy | perfview | M | F1; F2 (minimal-mask part) | policy agreed (see F3) | Open |
 | F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | F5 | AsyncIteratorMethodBuilder.MoveNext as startup | perfview | XS | - | - | Done (lateralusX/async-profiler-followup-plan) |
@@ -401,6 +401,14 @@ ownership/layout guards. Default and structural views change only where stated. 
 - **Metric.** Minimal-mask V1 machinery view: `Level1Async ... state -2` count goes from 0 to near the full-mask ratio. `WhenAllPromise.Invoke`
   between-frames should mostly disappear together with F1.
 - **Out of scope.** Pooled/IValueTaskSource completions (SetResult inlined, `SignalCompletion` only) belong to F4.
+- **Status: Done.** `InferV1CompletedFrameCount` accepts a body's own adjacent builder completion as proof and reports the
+  completing sync position. `MatchCurrentFrame` uses that position directly, so repeated method identities (a body completing
+  into an awaiter of the same method) match the right physical body. The current-frame search is limited to frames leafward
+  of the completing body. When the awaiter has not resumed yet, only the completing body is counted as completed.
+  - Tests: `StateMachineAsync_NestedLeafBuilderCompletion_PresentsCompletedBody` (resumed/not resumed, same/different
+    method, V1/V2 leaf) and the F2 rows in the CompletionTail theory.
+  - EventPipe re-export vs `views-f1e`: only `[state -2]` gains (v1-minmask 601, v2-minmask 275, v1-parentmask 546,
+    v2-parentmask 401). No lost logical frames and no added box frames. `check_stacks` WRONG counts are unchanged.
 
 ### F3 - Root resume hop policy
 - **Problem.** Infrastructure between the scheduler/waker and the first logical frame is handled inconsistently:

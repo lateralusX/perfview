@@ -409,8 +409,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 bool hasObservedV1MethodCompletions =
                     callStack != null &&
                     callStack.Frames.Kind == AsyncCallstackKind.StateMachineAsync &&
-                    context.TraceLog.AsyncProfilerCallStacks?.MethodCompletionObserved(callStack) == true &&
-                    callStack.GetMethodCompletedFrameCount(context.TimestampQpc) > 0;
+                    context.TryGetVerifiedV1MethodCompletedFrameCount(callStack, out int normalCompleted) &&
+                    normalCompleted > 0;
                 if (hasObservedV1MethodCompletions)
                 {
                     end = CollapseCompletedV1Unwind(context, start, end, callStack);
@@ -427,7 +427,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         private static int CollapseCompletedV1Unwind(AsyncProfilerCallStackTransformState context, int start, int end, AsyncProfilerCallStack callStack)
         {
             List<AsyncProfilerStitchedFrame> frames = context.Frames;
-            int completed = callStack.GetCompletedFrameCount(context.TimestampQpc);
+            int completed = context.GetVerifiedV1CompletedFrameCount(callStack);
             bool fullyCompleted = completed == callStack.Frames.FrameCount;
             bool incompleteRoot =
                 end == frames.Count &&
@@ -765,7 +765,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             }
 
             bool hasFullNormalCompletion =
-                callStack.GetMethodCompletedFrameCount(context.TimestampQpc) == captured.FrameCount &&
+                context.TryGetVerifiedV1MethodCompletedFrameCount(callStack, out int normalCompleted) &&
+                normalCompleted == captured.FrameCount &&
                 callStack.GetExceptionCompletedFrameCount(context.TimestampQpc) == 0;
             if (!hasFullNormalCompletion)
             {

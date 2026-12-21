@@ -258,6 +258,32 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             (other == null || !StitchingState.HasUnresolvedV1Completion(other));
 
         /// <summary>
+        /// Gets a V1 call stack's verified normal-completion count: CompleteMethod events when observed,
+        /// otherwise the count the stitcher proved from the physical stack in this sample.
+        /// </summary>
+        internal bool TryGetVerifiedV1MethodCompletedFrameCount(AsyncProfilerCallStack callStack, out int completed)
+        {
+            if (TraceLog?.AsyncProfilerCallStacks?.MethodCompletionObserved(callStack) == true)
+            {
+                completed = callStack.GetMethodCompletedFrameCount(TimestampQpc);
+                return true;
+            }
+
+            return StitchingState.TryGetInferredV1MethodCompletion(callStack, out completed);
+        }
+
+        /// <summary>
+        /// Gets a V1 call stack's completed count, using the verified normal-completion count plus recorded unwinds.
+        /// </summary>
+        internal int GetVerifiedV1CompletedFrameCount(AsyncProfilerCallStack callStack)
+        {
+            int exceptions = callStack.GetExceptionCompletedFrameCount(TimestampQpc);
+            return TryGetVerifiedV1MethodCompletedFrameCount(callStack, out int normal)
+                ? normal + exceptions
+                : callStack.GetCompletedFrameCount(TimestampQpc);
+        }
+
+        /// <summary>
         /// Verifies V1 completion ownership for helper cleanup, without claiming the method is running.
         /// </summary>
         /// <remarks>
@@ -278,7 +304,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return false;
             }
 
-            int completed = callStack.GetCompletedFrameCount(TimestampQpc);
+            int completed = GetVerifiedV1CompletedFrameCount(callStack);
             bool hasCapturedCompletion = completed > 0 && completed <= callStack.Frames.FrameCount;
             if (!hasCapturedCompletion)
             {
@@ -310,8 +336,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 bool hasVerifiedReturnCompletion =
                     hasMatchingReturnIdentity &&
                     GetMethod(capturedAddress) != MethodIndex.Invalid &&
-                    TraceLog.AsyncProfilerCallStacks?.MethodCompletionObserved(callStack) == true &&
-                    callStack.GetMethodCompletedFrameCount(TimestampQpc) > 0;
+                    TryGetVerifiedV1MethodCompletedFrameCount(callStack, out int normalCompleted) &&
+                    normalCompleted > 0;
                 if (hasVerifiedReturnCompletion)
                 {
                     return true;
@@ -360,8 +386,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 HasUnambiguousStitching(callStack, Segments[Segments.Count - 2]);
             bool hasFullNormalCompletion =
                 hasUnambiguousStitching &&
-                TraceLog.AsyncProfilerCallStacks?.MethodCompletionObserved(callStack) == true &&
-                callStack.GetMethodCompletedFrameCount(TimestampQpc) == callStack.Frames.FrameCount &&
+                TryGetVerifiedV1MethodCompletedFrameCount(callStack, out int normalCompleted) &&
+                normalCompleted == callStack.Frames.FrameCount &&
                 callStack.GetExceptionCompletedFrameCount(TimestampQpc) == 0;
             if (!hasFullNormalCompletion)
             {

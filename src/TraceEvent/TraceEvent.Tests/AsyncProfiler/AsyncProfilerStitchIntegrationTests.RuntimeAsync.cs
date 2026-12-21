@@ -656,7 +656,8 @@ namespace TraceEventTests
                     V1InlineFallbackUsed = 2,
                     V1InfrastructureFramesCollapsed = 2,
                     AsyncInfrastructureFramesCollapsed = folded * 2,
-                    ProfilerEnvelopeFramesCollapsed = bridge.Length * (applicationCompleter ? 2 : 1) * 2,
+                    ProfilerEnvelopeFramesCollapsed = applicationCompleter ? bridge.Length * 2 * 2 : 0,
+                    V1CompletionTailUsed = applicationCompleter ? 0 : 2,
                 },
             }.AssertProductionStitch();
         }
