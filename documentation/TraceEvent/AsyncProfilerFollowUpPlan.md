@@ -101,16 +101,16 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | R4 | One wrapper reset per crossed 32-slot boundary on V2 unwind | runtime (+ perfview test/doc) | S | - | runtime review | Done: dotnet/runtime#139348 merged (perfview test added) |
 | R5 | Clarify manifest schema-version comment | runtime | XS | - | - | Done: dotnet/runtime#139348 merged |
 | U1 | TraceLog borrowed user stack (U+K+U) | perfview TraceLog | M | - | - | Open |
-| U2 | Post-unload placeholder module shadows CoreLib | perfview TraceLog | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| D1 | Detect missing session start | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| D2 | Diagnostic counter quality | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
+| U2 | Post-unload placeholder module shadows CoreLib | perfview TraceLog | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
+| U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
+| D1 | Detect missing session start | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
+| D2 | Diagnostic counter quality | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | F1 | Completion-relay classification | perfview | M | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | F2 | V1 completion proof without CompleteMethod | perfview | M | - | - | Open |
 | F3 | Root resume hop policy | perfview | M | F1; F2 (minimal-mask part) | policy agreed (see F3) | Open |
-| F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| F5 | AsyncIteratorMethodBuilder.MoveNext as startup | perfview | XS | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| F6 | Segment-free V2 cascade fold | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
+| F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
+| F5 | AsyncIteratorMethodBuilder.MoveNext as startup | perfview | XS | - | - | Done (lateralusX/async-profiler-followup-plan) |
+| F6 | Segment-free V2 cascade fold | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | F7 | V1 completion emitter follow-ups (A/B/C) | perfview | S | F2 (part B) | - | Open |
 | F8 | Completed V2 pair without CompleteMethod | perfview | M | F1 | yes (design) | Open |
 | F9 | Zero-IP V2 resume thunk projection | perfview | M | D2 (thunk classification) or does it itself | **yes (changes the initial-dispatch rule)** | Open |
@@ -258,7 +258,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 - **Validation.** `BoundariesNotFound` on ETW MinOpts returns to the level seen in an optimized (non-MinOpts) capture (~2-3k).
 - **Status.** Fixed: a lookup after unload reuses the most recently unloaded module with the same ModuleID (no placeholder).
   A real ModuleID reuse still gets a new module from its ModuleLoad. Test: `LoadedModuleTests.ManagedModuleLookupAfterUnload_ReusesUnloadedModuleWithoutShadowingEarlierLookups`.
-  Capture validation pending (final validation).
+  Done. EventPipe validation (8 captures): `BoundariesNotFound` is 0, except 180 in V1 MinOpts (was a 45k spike). The ETW MinOpts metric was not re-measured.
 
 ### U3 - V1 frames from the final async flush bind to a duplicate post-unload module (EventPipe)
 - **Problem.** The app module record unloads. The final rundown then creates a second module record for the same DLL path. V1 frames interned
@@ -272,7 +272,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 - **Status.** Fixed by U2. The duplicate module file was the U2 placeholder: the method rundown after the unload created a nameless
   module file, and the module rundown then named it. With U2, the rundown reuses the original module, so the module file index matches
   and `NormalizeMethod` is unchanged. No identity change (keying by path would add path comparisons and could merge modules that share a path).
-  Test: `LoadedModuleTests.RundownAfterModuleUnload_BindsMethodToOriginalModuleFile` (fails without U2). Capture validation pending (final validation).
+  Test: `LoadedModuleTests.RundownAfterModuleUnload_BindsMethodToOriginalModuleFile` (fails without U2). Done. EventPipe validation: `check_stacks.py` WRONG=0 in every V1 view, including the final second.
 
 ### D1 - Detect a missing session start
 - **Problem.** If async events arrive without metadata/reset (wrapped ETW circular buffer, attach mid-session), the
@@ -285,7 +285,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
   metadata, events before a reset, events after a decode error disarmed the thread), per process, and records whether any reset armed a thread.
   `TraceLog` writes one conversion-log warning per process that ignored events but never armed a thread. Deviation: nothing goes into
   `AsyncProfilerCallStackDiagnostics`, because that is created at stitch time and the index is null when no thread was armed. Nothing is persisted.
-  Tests: `AsyncProfilerIndexBuilderTests.EventsBeforeReset_AreIgnored`, `EventsBeforeMetadata_AreIgnored`, `ResumeSuspend_ProducesInterval`.
+  Tests: `AsyncProfilerIndexBuilderTests.EventsBeforeReset_AreIgnored`, `EventsBeforeMetadata_AreIgnored`, `ResumeSuspend_ProducesInterval`. Done.
 
 ### D2 - Diagnostic counter quality
 - **Problem.** `BoundariesNotFound` and `AdjacencyMismatches` mix real misses with expected cases. Expected cases:
@@ -305,7 +305,8 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
   counted in `BoundariesNotFound` / `AdjacencyMismatches`. Counters are diagnostics only; output stacks are unchanged. Deviations: the resume
   helper is recognized by a name predicate (`AsyncProfilerRuntimeSupport.IsV2ResumeHelper`), not a new frame kind (F9 may add one); open-at-end
   call stacks are already counted by `UnterminatedCallStacksRejected`, so no new counter. Tests:
-  `RuntimeAsync_ResumeHelperSampledUnderWrapper_IsNotCountedAsAdjacencyMismatch`, `V1_UnmatchedCurrentWithoutBoundary_DoesNotInventADispatchTarget`.
+  `RuntimeAsync_ResumeHelperSampledUnderWrapper_IsNotCountedAsAdjacencyMismatch`, `V1_UnmatchedCurrentWithoutBoundary_DoesNotInventADispatchTarget`. Done. On EventPipe both new counters
+  are 0 in all 8 captures (the cases they separate show up in ETW captures).
 
 ---
 
@@ -430,9 +431,10 @@ ownership/layout guards. Default and structural views change only where stated. 
   `[Async V2] ExecuteAwaited` directly over `RunOrScheduleAction` (default) drops to about 0.
 
 ### F4 - Pooled ValueTask state-machine box and inlined pooled hop
-- **Status.** In progress (lateralusX/async-profiler-followup-plan): pooled-box classifier (generic and non-generic builder) and
+- **Status.** Done (lateralusX/async-profiler-followup-plan): pooled-box classifier (generic and non-generic builder) and
   `ValueTaskSourceContinuations` fold done, with unit and integration tests (fold, two-frame non-inlined run, and negatives: application
-  frame between, no V2 pair, foreign module, lookalike type, unresolved frame). Capture validation pending.
+  frame between, no V2 pair, foreign module, lookalike type, unresolved frame). EventPipe cleanup view: pooled-box
+  `ExecutionContextCallback` samples drop from 156-554 per capture to 0 (2 left in V2 MinOpts).
 - **Problem.**
   - `PoolingAsyncValueTaskMethodBuilder<T>+StateMachineBox<TStateMachine>.{MoveNext,ExecutionContextCallback}` are
     unclassified, because `TryGetBoxStateMachineTypeName` (~332) and `IsV1DispatcherTypeName` (~1346) accept only
@@ -461,7 +463,8 @@ ownership/layout guards. Default and structural views change only where stated. 
   layout keeps the completion evidence and is the correct presentation. Related: F11.
 
 ### F5 - `AsyncIteratorMethodBuilder.MoveNext` as V1 builder startup
-- **Status.** In progress (lateralusX/async-profiler-followup-plan): classifier + unit and integration tests done; capture validation pending.
+- **Status.** Done (lateralusX/async-profiler-followup-plan): classifier + unit and integration tests. EventPipe cleanup view:
+  `AsyncIteratorMethodBuilder.MoveNext` samples drop from 473-2617 per capture to 0 (1 left in V1 MinOpts, 5 in V2 MinOpts).
 - **Problem.** On iterator re-entry, `AsyncIteratorMethodBuilder.MoveNext` sits directly under `MoveNextAsync` and is not normalized
   like `Start` (40-64 samples per run).
 - **Fix.** In `ClassifyMethodBuilderFrame` (RuntimeSupport ~1168-1205), classify it as `V1Startup`. Match on type and method, not on the method name alone.
@@ -485,7 +488,8 @@ ownership/layout guards. Default and structural views change only where stated. 
   with-segment measurement was skipped (user decision). Every frame leaf-ward of the pair must share the pair's runtime owner, so an
   application leaf (Burn) keeps the sample physical; a native or kernel leaf (for example under `Stopwatch.GetTimestamp`) also stays physical.
   Tests: `RuntimeAsync_SegmentFreeCompletedCascade_IsFoldedIntoDispatchMarker` (normal, faulted; default view verbatim),
-  `RuntimeAsync_SegmentFreeCompletedCascadeUnderApplicationLeaf_IsNotFolded`.
+  `RuntimeAsync_SegmentFreeCompletedCascadeUnderApplicationLeaf_IsNotFolded`. Done. EventPipe cleanup view:
+  1576-6446 segment-free samples per capture are folded (marker present, no logical frames); `check_stacks.py` WRONG=0.
 
 ### F7 - V1 completion emitter follow-ups (A/B/C)
 - **A (~125 samples).** Leaf `CompleteAsyncContext.Complete -> AsyncStateMachineDispatcherInfo.SuspendOrCompleteContext ->
