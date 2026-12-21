@@ -247,6 +247,17 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         }
 
         /// <summary>
+        /// Whether stitching processed every call stack with consistent physical alignment and left no ambiguous
+        /// completion position in the given call stacks. Ambiguity in other call stacks does not matter, because
+        /// each call stack's physical frames stay within its own dispatch boundaries.
+        /// </summary>
+        internal bool HasUnambiguousStitching(AsyncProfilerCallStack callStack, AsyncProfilerCallStack other = null) =>
+            StitchingState.ProcessedCallStackCount == Segments.Count &&
+            StitchingState.HasConsistentPhysicalAlignment &&
+            !StitchingState.HasUnresolvedV1Completion(callStack) &&
+            (other == null || !StitchingState.HasUnresolvedV1Completion(other));
+
+        /// <summary>
         /// Verifies V1 completion ownership for helper cleanup, without claiming the method is running.
         /// </summary>
         /// <remarks>
@@ -258,9 +269,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             bool hasUnambiguousV1CallStack =
                 callStack.Frames.Kind == AsyncCallstackKind.StateMachineAsync &&
-                StitchingState.ProcessedCallStackCount == Segments.Count &&
-                StitchingState.HasConsistentPhysicalAlignment &&
-                StitchingState.UnresolvedV1CompletionCount == 0;
+                HasUnambiguousStitching(callStack);
             bool hasVerifiedDispatcher =
                 hasUnambiguousV1CallStack &&
                 HasVerifiedDispatchEntry(callStack, bridge, requireAsyncAnchor: false);
@@ -348,9 +357,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 callStack.Frames.FrameCount != 0;
             bool hasUnambiguousStitching =
                 hasNonemptyV1Root &&
-                StitchingState.ProcessedCallStackCount == Segments.Count &&
-                StitchingState.HasConsistentPhysicalAlignment &&
-                StitchingState.UnresolvedV1CompletionCount == 0;
+                HasUnambiguousStitching(callStack, Segments[Segments.Count - 2]);
             bool hasFullNormalCompletion =
                 hasUnambiguousStitching &&
                 TraceLog.AsyncProfilerCallStacks?.MethodCompletionObserved(callStack) == true &&

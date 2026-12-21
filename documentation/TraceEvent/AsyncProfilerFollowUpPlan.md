@@ -105,7 +105,7 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | U3 | V1 frames bound to duplicate post-unload module | perfview AsyncProfiler | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | D1 | Detect missing session start | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
 | D2 | Diagnostic counter quality | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
-| F1 | Completion-relay classification | perfview | M | - | - | In progress (lateralusX/async-profiler-followup-plan) |
+| F1 | Completion-relay classification | perfview | M | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | F2 | V1 completion proof without CompleteMethod | perfview | M | - | - | Open |
 | F3 | Root resume hop policy | perfview | M | F1; F2 (minimal-mask part) | policy agreed (see F3) | Open |
 | F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | In progress (lateralusX/async-profiler-followup-plan) |
@@ -352,8 +352,7 @@ ownership/layout guards. Default and structural views change only where stated. 
     - MinOpts `ThreadPool` `b__57_0/_1` callback relays below verified async work are removed. The scheduler caller stays.
     - When another call stack in the sample has an ambiguous V1 completion, bounded grouping and the reentrant handoff pass are
       disabled for the whole sample. The `b__4_0` adapter and the `SignalCompletion`/`SetResult` relay then stayed raw below a
-      same-owner marker. They now fold when the marker, the adapter, the relay and the completed V1 frame all belong to one call stack.
-      EventPipe MinOpts cleanup view: 59 (V1) and 58 (V2) samples fold. No other frames change, and fullopt is unchanged.
+      same-owner marker. This narrow relay fold was later replaced by the per-call-stack gate (see F1e).
   - F1d done:
     - Completed V2 cascades under a V1 call stack fold. A V2 dispatch pair with no owner, and the completed-task hop leafward of it
       (`ExecuteDirectly`/`RuntimeAsyncTaskContinuation.Execute` or `RunContinuations` and its completer), fold into
@@ -363,10 +362,11 @@ ownership/layout guards. Default and structural views change only where stated. 
     - EventPipe MinOpts cleanup view: `ExecuteDirectly` frames drop from 11329 to 7485 (V1) and 60928 to 57471 (V2). No application
       frames are lost in any capture, and no `TrySetException` frames become visible. `check_stacks` WRONG is 0, except 2 pre-existing
       in v1-parentmask. The pre-existing WRONG in v1-fullopt is gone.
-  - Open:
-    - Make the unambiguous-stitching gate (`FindBoundedAsyncInfrastructureStart` and the reentrant handoff pass) per call stack
-      instead of per sample. Then an ambiguous completion in one call stack no longer disables grouping for the other call stacks.
-      This would replace the narrow relay fold above.
+  - F1e done: the unambiguous-stitching gate is per call stack instead of per sample. The stitching state records which call stacks
+    have an ambiguous V1 completion, so an ambiguous completion in one call stack no longer disables grouping, the reentrant handoff
+    pass, or the V1 presentation checks for the other call stacks. Processed count and physical alignment stay per sample. The narrow
+    F1c relay fold is removed; those relays now fold through the general envelope path. All 8 EventPipe captures: 0 stack changes in
+    every view; MinOpts envelope collapses rise by 177 (V1) and 174 (V2), which are the relays the narrow fold used to handle.
   - Closed by design: unstitched fullopt relays with no call stack context (60 V1 / 27 V2 cleanup-view samples, e.g. a
     timer resume `RunContinuations -> TrySetResult -> DelayPromise.CompleteTimedOut`). Samples without a segment keep the
     sync stack verbatim, so their relays stay visible.

@@ -28,8 +28,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             bool canVerifyHandoff =
                 context.TraceLog != null &&
-                context.StitchingState.HasConsistentPhysicalAlignment &&
-                context.StitchingState.UnresolvedV1CompletionCount == 0;
+                context.StitchingState.HasConsistentPhysicalAlignment;
             if (!canVerifyHandoff)
             {
                 return;
@@ -68,7 +67,11 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 // Require a directly nested call stack with a verified method or dispatch target.
                 AsyncProfilerCallStack nestedCallStack = frames[handoffStart - 1].Context;
                 bool hasDirectNestedCallStack = nestedCallStack != null && nestedCallStack.Depth == enclosingCurrent.Context.Depth + 1;
-                bool hasVerifiedNestedAnchor = hasDirectNestedCallStack && HasVerifiedAsyncAnchor(context, handoffStart - 1, nestedCallStack);
+                bool hasUnambiguousCompletions =
+                    hasDirectNestedCallStack &&
+                    !context.StitchingState.HasUnresolvedV1Completion(enclosingCurrent.Context) &&
+                    !context.StitchingState.HasUnresolvedV1Completion(nestedCallStack);
+                bool hasVerifiedNestedAnchor = hasUnambiguousCompletions && HasVerifiedAsyncAnchor(context, handoffStart - 1, nestedCallStack);
                 bool canVerifySpan = hasVerifiedNestedAnchor && IsResolvedRuntimeSpan(context, frames, handoffStart, handoffFrameCount);
                 int helperCount = canVerifySpan ? CountLeafwardHelpers(context, frames, handoffStart, handoffFrameCount) : 0;
                 if (helperCount == 0)

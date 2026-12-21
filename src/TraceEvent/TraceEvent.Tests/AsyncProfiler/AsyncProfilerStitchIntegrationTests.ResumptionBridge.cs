@@ -515,7 +515,8 @@ namespace TraceEventTests
                 }
                 else
                 {
-                    stitchingState.UnresolvedV1CompletionCount = 1;
+                    stitchingState.AddUnresolvedV1Completion(
+                        frames.First(frame => frame.Origin == AsyncProfilerStitchedFrameOrigin.AsyncCurrent).Context);
                 }
                 AsyncProfilerStitchedFrame[] expected = frames.ToArray();
                 var pipeline = new AsyncProfilerCallStackTransformPipeline

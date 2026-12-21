@@ -162,101 +162,6 @@ namespace TraceEventTests
             scenario.AssertProductionStitch();
         }
 
-        // Another call stack's ambiguous completion disables bounded grouping, so the value-task source result relay
-        // stays raw between the adapter and the V1 frame it completes. The relay still folds when the leaf-ward marker,
-        // adapter, relay, and V1 frame all belong to one call stack.
-        [Theory]
-        [InlineData("folds")]
-        [InlineData("interrupted")]
-        [InlineData("foreign-call-stack")]
-        [InlineData("no-leafward-marker")]
-        public void ValueTaskSourceResultRelay_FoldsWhenAnotherCallStackHasAmbiguousCompletion(string variant)
-        {
-            Frame work = Frame.App("Scenario.SampledWork");
-            Frame innerCurrent = Frame.App("Scenario+<InnerAsync>d__10.MoveNext");
-            Frame innerParent = Frame.App("Scenario+<InnerParentAsync>d__11.MoveNext");
-            Frame outerCurrent = Frame.App("Scenario+<OuterAsync>d__20.MoveNext");
-            Frame outerParent = Frame.App("Scenario+<OuterParentAsync>d__21.MoveNext");
-            Frame bridge = Frame.CoreLib(
-                "System.Threading.Tasks.AwaitTaskContinuation.RunOrScheduleAction(class System.Runtime.CompilerServices.IAsyncStateMachineBox,bool)",
-                "AwaitTaskContinuation.RunOrScheduleAction");
-            Frame run = Frame.CoreLib("System.Threading.Tasks.Task.RunContinuations(System.Object)", "Task.RunContinuations");
-            Frame result = Frame.CoreLib("System.Threading.Tasks.Task`1[System.Boolean].TrySetResult(!0)", "Task.TrySetResult");
-            const string adapterName =
-                "System.Threading.Tasks.ValueTask`1+ValueTaskSourceAsTask+<>c[System.Boolean].<.cctor>b__4_0(class System.Object)";
-            Frame adapter = Frame.CoreLib(adapterName, "ValueTaskSourceAsTask.Callback");
-            const string source = "System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore`1[System.Boolean]";
-            Frame signal = Frame.CoreLib(source + ".SignalCompletion()", "Source.SignalCompletion");
-            Frame setResult = Frame.CoreLib(source + ".SetResult(!0)", "Source.SetResult");
-            Frame[] innerLogical = { innerCurrent.Logical("Scenario.InnerAsync", -1),
-                innerParent.Logical("Scenario.InnerParentAsync", 1) };
-            Frame[] outerLogical = { outerCurrent.Logical("Scenario.OuterAsync", -1),
-                outerParent.Logical("Scenario.OuterParentAsync", 1) };
-            Frame[] root = { Frame.ThreadPoolDispatch, Frame.WorkerThreadStart };
-            var scenario = new StitchScenario
-            {
-                Sync = new[] { work, innerCurrent, Frame.V1MoveNextAsDispatcher, bridge, run, result, adapter, signal, setResult,
-                    outerCurrent, Frame.V1MoveNextAsDispatcher }.Concat(root).ToArray(),
-                AsyncSegments = new[]
-                {
-                    new AsyncSegment(AsyncCallstackKind.StateMachineAsync, outerLogical, new[] { 0, 1 }),
-                    new AsyncSegment(AsyncCallstackKind.StateMachineAsync, innerLogical, new[] { 0, 1 }),
-                },
-                ExpectedStitched = new[] { work }.Concat(innerLogical)
-                    .Concat(new[] { bridge, run, result, adapter, signal, setResult }).Concat(outerLogical).Concat(root).ToArray(),
-                EnableFrameAnnotations = true,
-                EnableNormalization = false,
-                ExpectedDiagnostics = new CallStackDiagnosticsExpectation
-                {
-                    SegmentsProcessed = 4,
-                    V1InlineFallbackUsed = 4,
-                },
-            };
-            scenario.AssertTransformContext = context =>
-            {
-                var frames = context.Frames.ToList();
-                Func<AsyncProfilerStitchedFrame, string> nameOf = frame => frame.CodeAddress == CodeAddressIndex.Invalid
-                    ? null : context.TraceLog.CodeAddresses[frame.CodeAddress].FullMethodName;
-                int adapterIndex = frames.FindIndex(frame => nameOf(frame) == adapterName);
-                int setResultIndex = adapterIndex + 2;
-                if (variant == "interrupted")
-                {
-                    frames.Insert(setResultIndex, frames[0]);
-                }
-                else if (variant == "foreign-call-stack")
-                {
-                    AsyncProfilerStitchedFrame relay = frames[setResultIndex];
-                    frames[setResultIndex] = AsyncProfilerStitchedFrame.CreateSync(new AsyncProfilerStitchSyncFrame(
-                        relay.CodeAddress, relay.Method, relay.SyncClassification), frames[0].Context);
-                }
-                else if (variant == "no-leafward-marker")
-                {
-                    frames.RemoveRange(adapterIndex - 3, 3);
-                }
-
-                AsyncProfilerCallStackStitchingState stitchingState = context.StitchingState.Copy();
-                stitchingState.UnresolvedV1CompletionCount = 1;
-                var state = new AsyncProfilerCallStackTransformState(
-                    context.TraceLog, context.Segments, context.TimestampQpc, context.ClassifyBoundary,
-                    stitchingState, new AsyncProfilerCallStackDiagnostics(), frames);
-                new AsyncProfilerCallStackTransformPipeline
-                {
-                    EnableNormalization = true,
-                    EnableInfrastructureCleanup = true,
-                }.ApplyInPlace(state);
-
-                int outerIndex = frames.FindIndex(frame => frame.Origin == AsyncProfilerStitchedFrameOrigin.AsyncCurrent &&
-                    ReferenceEquals(frame.Context, context.Frames.Last(f => f.Origin == AsyncProfilerStitchedFrameOrigin.AsyncCurrent).Context));
-                bool relayFolded =
-                    frames[outerIndex - 1].Presentation == AsyncProfilerStitchedFramePresentation.AsyncInfrastructureFrames &&
-                    !frames.Any(frame => frame.Presentation == AsyncProfilerStitchedFramePresentation.Native &&
-                        (nameOf(frame) == adapterName || nameOf(frame)?.StartsWith(source, StringComparison.Ordinal) == true));
-                Assert.Equal(variant == "folds", relayFolded);
-            };
-
-            scenario.AssertProductionStitch();
-        }
-
         [Theory]
         [InlineData(false, false, false)]
         [InlineData(false, true, false)]
@@ -662,6 +567,7 @@ namespace TraceEventTests
         [InlineData("missing-boundary")]
         [InlineData("adjacency")]
         [InlineData("ambiguous")]
+        [InlineData("other-call-stack-ambiguous")]
         [InlineData("wrong-context")]
         [InlineData("logical-frame")]
         [InlineData("profile")]
@@ -708,11 +614,17 @@ namespace TraceEventTests
                 }
                 if (obstruction == "ambiguous")
                 {
-                    state.StitchingState.UnresolvedV1CompletionCount++;
+                    state.StitchingState.AddUnresolvedV1Completion(interior.Context);
+                }
+                if (obstruction == "other-call-stack-ambiguous")
+                {
+                    // Ambiguity in another call stack does not block grouping in this one.
+                    state.StitchingState.AddUnresolvedV1Completion(AsyncProfilerStackTestData.CallStack());
                 }
                 new AsyncProfilerInfrastructureCleanupTransformPass().Apply(state);
-                Assert.Contains(interior, frames);
-                Assert.Equal(0, state.Diagnostics.ProfilerEnvelopeFramesCollapsed);
+                Assert.Equal(obstruction != "other-call-stack-ambiguous", frames.Contains(interior));
+                Assert.Equal(obstruction != "other-call-stack-ambiguous" ? 0 : 2,
+                    state.Diagnostics.ProfilerEnvelopeFramesCollapsed);
             };
             scenario.AssertProductionStitch();
         }
@@ -1084,7 +996,7 @@ namespace TraceEventTests
                 }
                 else if (obstruction == "ambiguous")
                 {
-                    state.StitchingState.UnresolvedV1CompletionCount++;
+                    state.StitchingState.AddUnresolvedV1Completion(original.Context);
                 }
                 Assert.False(state.HasVerifiedV1CompletionAnchor(original.Context, bridge));
                 Assert.False(state.HasVerifiedV1CompletionAnchor(

@@ -20,8 +20,8 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// </summary>
         public bool HasConsistentPhysicalAlignment { get; set; }
 
-        /// <summary>V1 call stacks whose completion position remains ambiguous after any recovery.</summary>
-        public int UnresolvedV1CompletionCount { get; set; }
+        /// <summary>The number of V1 call stacks whose completion position remains ambiguous after any recovery.</summary>
+        public int UnresolvedV1CompletionCount => m_unresolvedV1Completions.Count;
 
         /// <summary>Whether the inner V2 call stack retained its physical layout instead of being spliced.</summary>
         public bool UsesV2SynchronousLayout { get; set; }
@@ -49,12 +49,21 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         {
             ProcessedCallStackCount = 0;
             HasConsistentPhysicalAlignment = false;
-            UnresolvedV1CompletionCount = 0;
             UsesV2SynchronousLayout = false;
             FirstUnverifiedOpenCallStack = -1;
             FirstUnverifiedOpenCallStackReason = null;
+            m_unresolvedV1Completions.Clear();
             m_rejectedUnterminatedCallStacks.Clear();
         }
+
+        /// <summary>Records a V1 call stack whose completion position is ambiguous.</summary>
+        internal void AddUnresolvedV1Completion(AsyncProfilerCallStack callStack) => m_unresolvedV1Completions.Add(callStack);
+
+        /// <summary>Records that a later pass resolved the call stack's ambiguous completion position.</summary>
+        internal void ResolveV1Completion(AsyncProfilerCallStack callStack) => m_unresolvedV1Completions.Remove(callStack);
+
+        /// <summary>Whether the call stack's completion position is still ambiguous.</summary>
+        internal bool HasUnresolvedV1Completion(AsyncProfilerCallStack callStack) => m_unresolvedV1Completions.Contains(callStack);
 
         /// <summary>Records call stacks the stitcher excluded from the final pass.</summary>
         internal void SetRejectedUnterminatedCallStacks(List<AsyncProfilerCallStack> rejected)
@@ -70,16 +79,17 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             {
                 ProcessedCallStackCount = ProcessedCallStackCount,
                 HasConsistentPhysicalAlignment = HasConsistentPhysicalAlignment,
-                UnresolvedV1CompletionCount = UnresolvedV1CompletionCount,
                 UsesV2SynchronousLayout = UsesV2SynchronousLayout,
                 FirstUnverifiedOpenCallStack = FirstUnverifiedOpenCallStack,
                 FirstUnverifiedOpenCallStackReason = FirstUnverifiedOpenCallStackReason,
             };
+            copy.m_unresolvedV1Completions.AddRange(m_unresolvedV1Completions);
             copy.m_rejectedUnterminatedCallStacks.AddRange(m_rejectedUnterminatedCallStacks);
             return copy;
         }
 
         #region private
+        private readonly List<AsyncProfilerCallStack> m_unresolvedV1Completions = new List<AsyncProfilerCallStack>();
         private readonly List<AsyncProfilerCallStack> m_rejectedUnterminatedCallStacks = new List<AsyncProfilerCallStack>();
         #endregion
     }

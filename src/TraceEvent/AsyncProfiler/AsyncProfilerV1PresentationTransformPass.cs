@@ -146,7 +146,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             frames[body] = AsyncProfilerStitchedFrame.CreateV1CompletedBody(frames[body].CodeAddress, frames[body].Method, callStack, 0);
             int removed = target - body - 1;
             frames.RemoveRange(body + 1, removed);
-            context.StitchingState.UnresolvedV1CompletionCount--;
+            context.StitchingState.ResolveV1Completion(callStack);
             context.Diagnostics.V1CompletionAlignmentAmbiguous = context.StitchingState.UnresolvedV1CompletionCount;
             context.Diagnostics.V1CompletionTailUsed++;
             context.Diagnostics.V1InfrastructureFramesCollapsed += removed;
@@ -772,10 +772,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return false;
             }
 
-            bool hasUnambiguousStitching =
-                context.StitchingState.ProcessedCallStackCount == context.Segments.Count &&
-                context.StitchingState.HasConsistentPhysicalAlignment &&
-                context.StitchingState.UnresolvedV1CompletionCount == 0;
+            bool hasUnambiguousStitching = context.HasUnambiguousStitching(callStack);
             if (!hasUnambiguousStitching)
             {
                 return false;
@@ -1247,19 +1244,15 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return false;
             }
 
-            bool hasUnambiguousStitching =
-                context.StitchingState.ProcessedCallStackCount == context.Segments.Count &&
-                context.StitchingState.HasConsistentPhysicalAlignment &&
-                context.StitchingState.UnresolvedV1CompletionCount == 0;
-            if (!hasUnambiguousStitching)
-            {
-                return false;
-            }
-
             List<AsyncProfilerStitchedFrame> frames = context.Frames;
             AsyncProfilerStitchedFrame target = frames[targetIndex];
             AsyncProfilerStitchedFrame dispatcher = frames[targetIndex - 1];
             AsyncProfilerStitchedFrame enclosingCurrent = frames[kickoffIndex + 1];
+            bool hasUnambiguousStitching = context.HasUnambiguousStitching(target.Context, enclosingCurrent.Context);
+            if (!hasUnambiguousStitching)
+            {
+                return false;
+            }
 
             // Verify that the physical dispatcher belongs to the target's call stack.
             bool hasMatchingDispatcherContext =

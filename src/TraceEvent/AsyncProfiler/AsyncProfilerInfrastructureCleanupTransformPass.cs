@@ -670,8 +670,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
         /// <summary>
         /// Retries adapters whose leafward neighbor became a marker after the root-to-leaf scan visited them.
         /// Converts only adapters inside [cleanupStart, cleanupEnd) and outside protected spans; conversion
-        /// replaces the frame in place, so indices and bounds stay valid. An adapter followed root-ward by a raw
-        /// value-task source result relay is converted together with the relay.
+        /// replaces the frame in place, so indices and bounds stay valid.
         /// </summary>
         private static void GroupAdaptersAdjacentToNewMarkers(AsyncProfilerCallStackTransformState context,
             int cleanupStart, int cleanupEnd,
@@ -693,54 +692,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                     CollapseMachinerySpan(frames, i, 1);
                     context.Diagnostics.AsyncInfrastructureFramesCollapsed++;
                 }
-                else if (IsVerifiedValueTaskSourceResultRelayAfterAdapter(context, i, cleanupEnd, rejectedSpans, rejectedDuringGrouping))
-                {
-                    for (int frame = i; frame < i + 3; frame++)
-                    {
-                        CollapseMachinerySpan(frames, frame, 1);
-                    }
-
-                    context.Diagnostics.AsyncInfrastructureFramesCollapsed += 3;
-                    i += 2;
-                }
             }
-        }
-
-        /// <summary>
-        /// Verifies an adapter between a leaf-ward marker and a raw value-task source result relay that completes an
-        /// active V1 frame root-ward. Grouping of the relay alone can be skipped when another call stack in the sample
-        /// has ambiguous completions, but the marker, adapter, relay, and V1 frame here all share one call stack and
-        /// runtime owner.
-        /// </summary>
-        private static bool IsVerifiedValueTaskSourceResultRelayAfterAdapter(AsyncProfilerCallStackTransformState context,
-            int adapterIndex, int cleanupEnd,
-            List<(int Start, int End)> rejectedSpans, List<(int Start, int End)> rejectedDuringGrouping)
-        {
-            List<AsyncProfilerStitchedFrame> frames = context.Frames;
-            int relayStart = adapterIndex + 1;
-            int completed = adapterIndex + 3;
-            if (context.TraceLog == null || adapterIndex < 1 || relayStart + 1 >= cleanupEnd || completed >= frames.Count)
-            {
-                return false;
-            }
-
-            AsyncProfilerStitchedFrame adapter = frames[adapterIndex];
-            bool isOwnedActiveLayout =
-                adapter.Context != null &&
-                adapter.ContextKind == AsyncProfilerStitchedFrameContextKind.Active &&
-                adapter.Method != MethodIndex.Invalid &&
-                frames[adapterIndex - 1].Presentation == AsyncProfilerStitchedFramePresentation.AsyncInfrastructureFrames &&
-                frames[relayStart].Presentation == AsyncProfilerStitchedFramePresentation.Native &&
-                frames[relayStart + 1].Presentation == AsyncProfilerStitchedFramePresentation.Native &&
-                frames[relayStart].ContextKind == AsyncProfilerStitchedFrameContextKind.Active &&
-                frames[relayStart + 1].ContextKind == AsyncProfilerStitchedFrameContextKind.Active &&
-                !IsProtected(relayStart, rejectedSpans, rejectedDuringGrouping) &&
-                !IsProtected(relayStart + 1, rejectedSpans, rejectedDuringGrouping) &&
-                HasSameMachineryOwner(context, adapterIndex - 1, 4);
-            return isOwnedActiveLayout &&
-                context.GetRuntimeSupport(adapter.CodeAddress).IsValueTaskSourceResultRelay(context, relayStart) &&
-                IsActiveV1LogicalFrame(frames[completed]) &&
-                ReferenceEquals(adapter.Context, frames[completed].Context);
         }
 
         /// <summary>
@@ -1270,10 +1222,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 return entryIndex;
             }
 
-            bool hasUnambiguousStitching =
-                context.StitchingState.ProcessedCallStackCount == context.Segments.Count &&
-                context.StitchingState.HasConsistentPhysicalAlignment &&
-                context.StitchingState.UnresolvedV1CompletionCount == 0;
+            bool hasUnambiguousStitching = context.HasUnambiguousStitching(entry.Context);
             if (!hasUnambiguousStitching)
             {
                 return entryIndex;
@@ -1856,7 +1805,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             int dispatchIndex)
         {
             bool hasUnambiguousCompletionPrefix =
-                context.StitchingState.UnresolvedV1CompletionCount == 0 &&
+                !context.StitchingState.HasUnresolvedV1Completion(rootCallStack) &&
                 matchedEnd < dispatchIndex;
             if (!hasUnambiguousCompletionPrefix)
             {

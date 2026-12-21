@@ -752,7 +752,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             {
                 match.CurrentSyncPosition = -1;
                 match.V1CompletionAmbiguous = true;
-                context.State.UnresolvedV1CompletionCount++;
+                context.State.AddUnresolvedV1Completion(match.Segment);
                 context.Diagnostics.V1CompletionAlignmentAmbiguous = context.State.UnresolvedV1CompletionCount;
                 context.Diagnostics.Note(
                     "V1 completion counts cannot distinguish repeated current/completed occurrences; " +
@@ -1830,7 +1830,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
 
                 if (v1CompletionAmbiguous)
                 {
-                    context.State.UnresolvedV1CompletionCount++;
+                    context.State.AddUnresolvedV1Completion(segment);
                     diagnostics.V1CompletionAlignmentAmbiguous = context.State.UnresolvedV1CompletionCount;
                     diagnostics.Note("V1 completion records overlap physical matches ambiguously; retained the physical slice.");
                 }

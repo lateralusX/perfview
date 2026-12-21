@@ -751,8 +751,11 @@ namespace TraceEventTests
                 {
                     ProcessedCallStackCount = 2,
                     HasConsistentPhysicalAlignment = obstruction != "missing-boundary" && obstruction != "adjacency",
-                    UnresolvedV1CompletionCount = obstruction == "ambiguous" ? 1 : 0,
                 };
+                if (obstruction == "ambiguous")
+                {
+                    stitchingState.AddUnresolvedV1Completion(context.Segments[1]);
+                }
                 var support = new AsyncProfilerRejectRuntimeBridgeSupport();
                 var state = new AsyncProfilerCallStackTransformState(
                     context.TraceLog, context.Segments,
@@ -898,8 +901,11 @@ namespace TraceEventTests
                 {
                     ProcessedCallStackCount = 1,
                     HasConsistentPhysicalAlignment = obstruction != "missing-boundary",
-                    UnresolvedV1CompletionCount = obstruction == "ambiguous" ? 1 : 0,
                 };
+                if (obstruction == "ambiguous")
+                {
+                    stitchingState.AddUnresolvedV1Completion(callStack);
+                }
                 var support = new AsyncProfilerRejectRuntimeBridgeSupport();
                 var state = new AsyncProfilerCallStackTransformState(
                     context.TraceLog, context.Segments, context.TimestampQpc, context.ClassifyBoundary, stitchingState, diagnostics, frames,
@@ -1783,9 +1789,9 @@ namespace TraceEventTests
                 var stitchingState = new AsyncProfilerCallStackStitchingState
                 {
                     ProcessedCallStackCount = 1,
-                    UnresolvedV1CompletionCount = 1,
                     HasConsistentPhysicalAlignment = obstruction != "adjacency",
                 };
+                stitchingState.AddUnresolvedV1Completion(context.Segments[0]);
                 var veto = new RejectingCompletionChainSupport();
                 AsyncProfilerStitchedFrame[] originalFrames = frames.ToArray();
                 new AsyncProfilerV1PresentationTransformPass().Apply(new AsyncProfilerCallStackTransformState(

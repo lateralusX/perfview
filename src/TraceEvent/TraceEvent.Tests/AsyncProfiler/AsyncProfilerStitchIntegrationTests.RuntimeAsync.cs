@@ -2595,8 +2595,11 @@ namespace TraceEventTests
                     var stitchingState = new AsyncProfilerCallStackStitchingState
                     {
                         HasConsistentPhysicalAlignment = obstruction != "missing-boundary" && obstruction != "adjacency-mismatch",
-                        UnresolvedV1CompletionCount = obstruction == "ambiguous-v1" ? 1 : 0,
                     };
+                    if (obstruction == "ambiguous-v1")
+                    {
+                        stitchingState.AddUnresolvedV1Completion(context.Segments[0]);
+                    }
                     int outerIndex = frames.FindIndex(frame => frame.Origin == AsyncProfilerStitchedFrameOrigin.AsyncCurrent);
                     if (obstruction == "outer-target")
                     {
