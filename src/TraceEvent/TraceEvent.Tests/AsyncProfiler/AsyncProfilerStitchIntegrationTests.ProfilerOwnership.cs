@@ -31,6 +31,7 @@ namespace TraceEventTests
                 Frame.CoreLib("System.Runtime.CompilerServices.AsyncProfilerEventSource.WriteAsyncEventBuffer", "WriteAsyncEventBuffer"),
                 Frame.CoreLib("System.Runtime.CompilerServices.AsyncProfiler+AsyncCallstack.EmitEvent", "EmitEvent"),
                 Frame.CoreLib("System.Runtime.CompilerServices.AsyncProfiler+CompleteAsyncMethod.Complete", "CompleteAsyncMethod.Complete"),
+                Frame.CoreLib("System.Runtime.CompilerServices.AsyncHelpers+RuntimeAsyncInstrumentationHelpers.CompleteRuntimeAsyncMethod", "CompleteRuntimeAsyncMethod"),
             };
             Frame completed = Frame.App("Scenario.BurnCpuAsync");
             Frame pending = Frame.App("Scenario.ParallelBranchAsync");

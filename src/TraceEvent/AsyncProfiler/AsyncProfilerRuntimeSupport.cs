@@ -146,6 +146,7 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             ProfilerEmission,
             ProfilerResume,
             ProfilerMethodCompletion,
+            ProfilerMethodCompletionHelper,
             V1BuilderSetResult,
             V2ContinuationGetResult,
             V2AwaiterResultCheck,
@@ -1750,6 +1751,14 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             if (method == RuntimeNames.Profiler.Complete && IsMethodOnType(frameName, RuntimeNames.Profiler.CompleteMethodType, method))
             {
                 return new FrameClassification(AsyncProfilerStitchSyncFrameKind.ProfilerHelper, RuntimeFrameKind.ProfilerMethodCompletion);
+            }
+
+            bool isMethodCompletionHelper =
+                (method == RuntimeNames.Profiler.CompleteAsyncMethod && IsMethodOnType(frameName, RuntimeNames.Profiler.DispatcherInfoType, method)) ||
+                (method == RuntimeNames.AsyncHelpers.CompleteRuntimeAsyncMethod && IsMethodOnType(frameName, RuntimeNames.AsyncHelpers.InstrumentationHelpersType, method));
+            if (isMethodCompletionHelper)
+            {
+                return new FrameClassification(AsyncProfilerStitchSyncFrameKind.ProfilerHelper, RuntimeFrameKind.ProfilerMethodCompletionHelper);
             }
 
             // Optimized code inlines these resume helpers; a verified V2 dispatch span may absorb them.

@@ -111,7 +111,8 @@ Sessions leave changes uncommitted; the WI owner reviews, commits and opens the 
 | F4 | Pooled ValueTask box + inlined pooled hop | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | F5 | AsyncIteratorMethodBuilder.MoveNext as startup | perfview | XS | - | - | Done (lateralusX/async-profiler-followup-plan) |
 | F6 | Segment-free V2 cascade fold | perfview | S | - | - | Done (lateralusX/async-profiler-followup-plan) |
-| F7 | V1 completion emitter follow-ups (A/B/C) | perfview | S | F2 (part B) | - | Open |
+| F7 | V1 completion emitter follow-ups (B/D) | perfview | S | F2 (part B) | - | Done (lateralusX/async-profiler-followup-plan) |
+| F16 | Segment-free completion emitters (F7 A/A-V2/C) | perfview | S | F7 | - | Open |
 | F8 | Completed V2 pair without CompleteMethod | perfview | M | F1 | yes (design) | Open |
 | F9 | Zero-IP V2 resume thunk projection | perfview | M | D2 (thunk classification) or does it itself | **yes (changes the initial-dispatch rule)** | Open |
 | F10 | Async iterator yield presentation | perfview | M | F1 | **yes (pick option)** | Open |
@@ -499,15 +500,31 @@ ownership/layout guards. Default and structural views change only where stated. 
   `RuntimeAsync_SegmentFreeCompletedCascadeUnderApplicationLeaf_IsNotFolded`. Done. EventPipe cleanup view:
   1576-6446 segment-free samples per capture are folded (marker present, no logical frames); `check_stacks.py` WRONG=0.
 
-### F7 - V1 completion emitter follow-ups (A/B/C)
-- **A (~125 samples).** Leaf `CompleteAsyncContext.Complete -> AsyncStateMachineDispatcherInfo.SuspendOrCompleteContext ->
-  MoveNextAsDispatcher`. The body has already returned, so there is no completion anchor. Add an ownership anchor on the verified dispatcher frames
-  and fold the profiler emitter into the dispatcher group.
-- **B (14 samples).** The emitter sits over `JsonTypeInfo.SerializeAsync`, which is not a verified completed body. Re-check this after F2;
-  it may be resolved by F2's completion proof.
-- **C (4 samples).** The emitter sits directly on `<ProduceAsync>d__18.MoveNext` (the builder is inlined). Accept the emitter adjacent to
-  a verified completed body with no builder frame.
-- **Tests.** One positive and one negative per sub-case, extending the theory `V1CompletionMachinery_FoldsTheProfilerMethodCompletionEmitter`.
+### F7 - V1 completion emitter follow-ups (B/D) - Done
+- **D (MinOpts helper layer).** Under MinOpts the emitter sits on a non-inlined helper: V1
+  `AsyncStateMachineDispatcherInfo.CompleteAsyncMethod`, V2 `AsyncHelpers.CompleteRuntimeAsyncMethod`. Both are classified as
+  `ProfilerHelper` + `ProfilerMethodCompletionHelper`. `FindV1MethodCompletionEmitter` skips one optional helper frame, and V2 groups
+  the helper with the profiler machinery. The emitter samples drop from 10793 to 34 (v1-minopts) and from 10838 to 50 (v2-minopts).
+- **B (N4 re-entrant/recursive variant).** The emitter sits over a recursive `JsonTypeInfo.SerializeAsync` (for example, v1-fullopt ord
+  38579). The capture records CompleteMethod, so the repeated-identity guard kept the physical slice. The stitcher now runs the ordered
+  own-completion proof (`InferV1CompletedFrameCount`) on the CompleteMethod path as well. It accepts the proof only when the inferred
+  count equals the event count, so `RecursiveV1Completion_AdditionalProgressCannotIdentifyTheSurvivingCopy` stays ambiguous.
+  Fully completed recursive cohorts render as one `[state -2]` frame, as designed.
+- **Validation.** All 8 EventPipe captures were re-exported. Every non-profiler diff is the D V1 helper fold or a `SerializeAsync`
+  recursion merge. `check_stacks.py` WRONG is unchanged or lower; the one pre-existing WRONG in the v1-fullopt cleanup view is now 0.
+- **Tests.** `V1CompletionMachinery_FoldsTheProfilerMethodCompletionEmitter` (helper cases),
+  `V1CompletionMachinery_KeepsTheCompletionHelperWithoutAnEmitter`, and
+  `V1CompletionMachinery_FoldsTheEmitterForACompletedRecursiveLeaf`.
+- A, A-V2 and C moved to F16.
+
+### F16 - Segment-free completion emitters
+- **A (V1, ~135-890 samples per capture).** Leaf `CompleteAsyncContext.Complete -> AsyncStateMachineDispatcherInfo.SuspendOrCompleteContext
+  -> MoveNextAsDispatcher`. The body has already returned, so there is no completion anchor. Add an ownership anchor on the verified
+  dispatcher frames and fold the profiler emitter into the dispatcher group.
+- **A-V2 (~16-900 samples per capture).** The same emitter sits over `AsyncHelpers.RuntimeAsyncTask` completion.
+- **C (~10 samples).** The emitter sits directly on a completed body whose builder is inlined (for example, `<ProduceAsync>d__18.MoveNext`
+  or the Kestrel `Http1ContentLengthMessageBody` bodies). Accept the emitter next to a verified completed body with no builder frame.
+- **Tests.** One positive and one negative per sub-case.
 
 ### F8 - Completed V2 call stack without CompleteMethod keeps the raw dispatch pair - design review required
 - **Variant A (29 minimal-mask V1 samples).** Layout: V2 `DispatchContinuations -> InstrumentedDispatchContinuations -> TrySetResult ->

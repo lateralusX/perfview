@@ -1621,6 +1621,13 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 emitterIndex--;
             }
 
+            // Unoptimized code keeps the dispatcher's completion helper between the builder and the emitter.
+            if (emitterIndex >= 0 &&
+                frames[emitterIndex].SyncClassification.RuntimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.ProfilerMethodCompletionHelper)
+            {
+                emitterIndex--;
+            }
+
             bool hasEmitter =
                 hasMethodCompletion && emitterIndex >= 0 &&
                 frames[emitterIndex].SyncClassification.RuntimeKind == AsyncProfilerRuntimeSupport.RuntimeFrameKind.ProfilerMethodCompletion &&

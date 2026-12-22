@@ -140,6 +140,9 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             public const string DiagnosticsType = CompilerServicesNamespace + "AsyncStateMachineDiagnostics`1";
             public const string DispatcherInfoType = CompilerServicesNamespace + "AsyncStateMachineDispatcherInfo";
             public const string CreateDispatcher = "CreateDispatcher";
+
+            // Method-completion helper between the builder and the emitter; inlined in optimized code.
+            public const string CompleteAsyncMethod = "CompleteAsyncMethod";
             public const string CaptureStateMachineCallstack = "CaptureStateMachineAsyncCallstack";
             public const string EmitCallstack = "EmitAsyncCallstack";
             public const string EmitEvent = "EmitEvent";
@@ -219,6 +222,9 @@ namespace Microsoft.Diagnostics.Tracing.Computers
             // Instrumented resume helper between the dispatch loop and the continuation wrapper; inlined in optimized code.
             public const string InstrumentationHelpersType = CompilerServicesNamespace + "AsyncHelpers+RuntimeAsyncInstrumentationHelpers";
             public const string ResumeContinuation = "ResumeContinuation";
+
+            // Method-completion helper between the dispatch loop and the profiler emitter; inlined in optimized code.
+            public const string CompleteRuntimeAsyncMethod = "CompleteRuntimeAsyncMethod";
         }
 
         internal static class ExecutionContext

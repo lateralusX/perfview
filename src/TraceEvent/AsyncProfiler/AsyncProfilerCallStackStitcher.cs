@@ -1816,6 +1816,19 @@ namespace Microsoft.Diagnostics.Tracing.Computers
                 {
                     completed = segment.GetCompletedFrameCount(timestampQpc);
                     v1CompletionTailVerified = completed > 0 && completed <= frames.FrameCount;
+                    if (boundaryFound && v1CompletionTailVerified)
+                    {
+                        // Counts cannot tell a completed recursive occurrence from the current one; the ordered
+                        // own-completion proof can, when it agrees with the recorded count.
+                        int inferred = InferV1CompletedFrameCount(frames, sync, pSync, boundaryPos,
+                            segment.GetExceptionCompletedFrameCount(timestampQpc), boundaryFound, allowFullyCompleted,
+                            methodOf, out bool inferredAmbiguous, out _, out int ownCompletionSyncPosition);
+                        if (!inferredAmbiguous && ownCompletionSyncPosition >= 0 && inferred == completed)
+                        {
+                            match.V1OwnCompletionSyncPosition = ownCompletionSyncPosition;
+                        }
+                    }
+
                     if (!boundaryFound &&
                         TryRecoverTruncatedCompletionCount(frames, sync, pSync, boundaryPos, methodOf, out int recoveredCompleted, out int tailPos) &&
                         recoveredCompleted == completed)

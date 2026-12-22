@@ -1147,29 +1147,97 @@ namespace TraceEventTests
 
         /// <summary>
         /// A V1 task without continuations sets its result straight into the profiler's method-completion emitter,
-        /// optionally through a public builder SetResult frame.
+        /// optionally through a public builder SetResult frame, and in unoptimized code through the dispatcher's
+        /// completion helper.
         /// The emitter is owned profiler infrastructure and folds with the completion frames.
         /// </summary>
         [Theory]
-        [InlineData(null, 6, 4)]
-        [InlineData("System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder`1[System.Int64].SetResult(!0)", 8, 6)]
-        [InlineData("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64].SetResult(!0)", 8, 6)]
-        public void V1CompletionMachinery_FoldsTheProfilerMethodCompletionEmitter(string builderSetResult, int infrastructureFramesCollapsed, int envelopeFramesCollapsed)
+        [InlineData(null, false, false, 6, 4)]
+        [InlineData("System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder`1[System.Int64].SetResult(!0)", false, false, 8, 6)]
+        [InlineData("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64].SetResult(!0)", false, false, 8, 6)]
+        [InlineData("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64].SetResult(!0)", true, false, 10, 8)]
+        [InlineData("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.Int64].SetResult(!0)", true, true, 16, 14)]
+        public void V1CompletionMachinery_FoldsTheProfilerMethodCompletionEmitter(string builderSetResult, bool completionHelper, bool emitterCallees, int infrastructureFramesCollapsed, int envelopeFramesCollapsed)
         {
             StitchScenario scenario = CreateV1CompletionMachineryScenario();
             Frame emitter = Frame.CoreLib(
                 "System.Runtime.CompilerServices.AsyncProfiler+CompleteAsyncMethod.Complete(value class System.Runtime.CompilerServices.AsyncStateMachineDispatcherInfo&)",
                 "Profiler.CompleteAsyncMethod");
-            Frame[] prefix = builderSetResult == null
-                ? new[] { emitter, scenario.Sync[5] }
-                : new[] { emitter, scenario.Sync[5], Frame.CoreLib(builderSetResult, "Builder.SetResult") };
+            var prefix = new List<Frame>();
+            if (emitterCallees)
+            {
+                prefix.Add(s_stopwatchGetTimestamp);
+                prefix.Add(s_serializerAsyncEventHeaderCore);
+                prefix.Add(s_serializerAsyncEventHeader);
+                prefix.Add(s_completeAsyncMethodEmitEvent);
+            }
+
+            prefix.Add(emitter);
+            if (completionHelper)
+            {
+                prefix.Add(s_dispatcherInfoCompleteAsyncMethod);
+            }
+
+            prefix.Add(scenario.Sync[5]);
+            if (builderSetResult != null)
+            {
+                prefix.Add(Frame.CoreLib(builderSetResult, "Builder.SetResult"));
+            }
+
             scenario.Sync = prefix.Concat(scenario.Sync.Skip(6)).ToArray();
             scenario.ExpectedWithoutInfrastructureCleanup = prefix
                 .Concat(scenario.ExpectedWithoutInfrastructureCleanup.Skip(6)).ToArray();
-            scenario.ExpectedStitched = new[] { emitter.DispatcherFrames() }
+            // Profiler-owned callees fold with the emitter; the BCL timestamp leaf stays visible.
+            int foldStart = emitterCallees ? 1 : 0;
+            scenario.ExpectedStitched = prefix.Take(foldStart)
+                .Concat(new[] { prefix[foldStart].DispatcherFrames() })
                 .Concat(scenario.ExpectedStitched.Skip(2)).ToArray();
             scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = infrastructureFramesCollapsed;
             scenario.ExpectedDiagnostics.ProfilerEnvelopeFramesCollapsed = envelopeFramesCollapsed;
+            scenario.AssertProductionStitch();
+        }
+
+        /// <summary>
+        /// A recursive V1 call stack whose leaf occurrence completes into the profiler emitter. The recorded completion
+        /// count alone cannot tell which occurrence is completing, but the body directly setting its own builder result
+        /// proves it is the leaf one, so it merges with the dispatch target and the emitter folds.
+        /// </summary>
+        [Fact]
+        public void V1CompletionMachinery_FoldsTheEmitterForACompletedRecursiveLeaf()
+        {
+            StitchScenario scenario = CreateV1CompletionMachineryScenario();
+            Frame emitter = Frame.CoreLib(
+                "System.Runtime.CompilerServices.AsyncProfiler+CompleteAsyncMethod.Complete(value class System.Runtime.CompilerServices.AsyncStateMachineDispatcherInfo&)",
+                "Profiler.CompleteAsyncMethod");
+            Frame[] prefix = { emitter, scenario.Sync[5] };
+            Frame[] logical = { scenario.Async[0], scenario.Async[0] };
+            scenario.Async = logical;
+            scenario.Sync = prefix.Concat(scenario.Sync.Skip(6)).ToArray();
+            scenario.ExpectedWithoutInfrastructureCleanup = prefix.Concat(logical)
+                .Concat(scenario.ExpectedWithoutInfrastructureCleanup.Skip(8)).ToArray();
+            scenario.ExpectedStitched = new[] { emitter.DispatcherFrames() }.Concat(logical)
+                .Concat(scenario.ExpectedStitched.Skip(4)).ToArray();
+            scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = 6;
+            scenario.ExpectedDiagnostics.ProfilerEnvelopeFramesCollapsed = 4;
+            scenario.AssertProductionStitch();
+        }
+
+        /// <summary>
+        /// The dispatcher's completion helper alone, without the profiler emitter leafward, is not a verified
+        /// method-completion emitter and stays visible.
+        /// </summary>
+        [Fact]
+        public void V1CompletionMachinery_KeepsTheCompletionHelperWithoutAnEmitter()
+        {
+            StitchScenario scenario = CreateV1CompletionMachineryScenario();
+            Frame[] prefix = { s_dispatcherInfoCompleteAsyncMethod, scenario.Sync[5] };
+            scenario.Sync = prefix.Concat(scenario.Sync.Skip(6)).ToArray();
+            scenario.ExpectedWithoutInfrastructureCleanup = prefix
+                .Concat(scenario.ExpectedWithoutInfrastructureCleanup.Skip(6)).ToArray();
+            scenario.ExpectedStitched = new[] { prefix[0], prefix[1].DispatcherFrames() }
+                .Concat(scenario.ExpectedStitched.Skip(2)).ToArray();
+            scenario.ExpectedDiagnostics.AsyncInfrastructureFramesCollapsed = 4;
+            scenario.ExpectedDiagnostics.ProfilerEnvelopeFramesCollapsed = 0;
             scenario.AssertProductionStitch();
         }
 
@@ -1655,6 +1723,25 @@ namespace TraceEventTests
             };
             return scenario;
         }
+
+        private static readonly Frame s_dispatcherInfoCompleteAsyncMethod = Frame.CoreLib(
+            "System.Runtime.CompilerServices.AsyncStateMachineDispatcherInfo.CompleteAsyncMethod(value class System.Runtime.CompilerServices.AsyncStateMachineDispatcherInfo&)",
+            "DispatcherInfo.CompleteAsyncMethod");
+
+        private static readonly Frame s_stopwatchGetTimestamp = Frame.CoreLib(
+            "System.Diagnostics.Stopwatch.GetTimestamp()", "Stopwatch.GetTimestamp");
+
+        private static readonly Frame s_serializerAsyncEventHeaderCore = Frame.CoreLib(
+            "System.Runtime.CompilerServices.AsyncProfiler+EventBuffer+Serializer.AsyncEventHeader(class AsyncThreadContext,value class EventBuffer&,value class AsyncEventID,value class PayloadLengthFieldSize,int32,int32&)",
+            "Serializer.AsyncEventHeaderCore");
+
+        private static readonly Frame s_serializerAsyncEventHeader = Frame.CoreLib(
+            "System.Runtime.CompilerServices.AsyncProfiler+EventBuffer+Serializer.AsyncEventHeader(class AsyncThreadContext,value class EventBuffer&,value class AsyncEventID)",
+            "Serializer.AsyncEventHeader");
+
+        private static readonly Frame s_completeAsyncMethodEmitEvent = Frame.CoreLib(
+            "System.Runtime.CompilerServices.AsyncProfiler+CompleteAsyncMethod.EmitEvent(class AsyncThreadContext,value class AsyncEventID)",
+            "CompleteAsyncMethod.EmitEvent");
 
         private static StitchScenario CreateV1CompletionMachineryScenario()
         {
